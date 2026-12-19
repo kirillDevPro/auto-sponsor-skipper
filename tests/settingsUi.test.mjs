@@ -1,7 +1,7 @@
 // Headless: exercise the real popup and options event handlers while another
 // extension page controls the write lock. Run: node tests/settingsUi.test.mjs
 import { DEFAULT_SETTINGS } from "../shared/categories.js";
-import { initGlobal } from "../settings/global.js";
+import { loadPageSettings } from "../shared/settingsStore.js";
 
 let fails = 0;
 const ok = (condition, name) => {
@@ -54,7 +54,7 @@ function harness() {
 
 for (const page of ["options", "popup"]) {
   const h = harness();
-  if (page === "options") await initGlobal();
+  if (page === "options") await import("../settings/settings.js");
   else await import("../popup/popup.js");
   await tick();
   const ids = ["enabled", "cat-intro"];
@@ -101,6 +101,62 @@ for (const page of ["options", "popup"]) {
   h.nodes["cat-intro"].checked = true;
   await h.nodes["cat-intro"].dispatch("change");
   ok(!h.nodes["cat-intro"].checked, page + ": rejected write restores the confirmed state");
+}
+
+// Startup must observe changes even while an unrelated read is pending.
+for (const page of ["options", "popup"]) {
+  const h = harness();
+  delete h.stored.settings.language;
+  const reads = [];
+  let releaseStats, releaseTab;
+  const original = h.sync.get;
+  h.sync.get = (key) => { reads.push(key); return original(); };
+  chrome.storage.local.get = async (key) => {
+    reads.push(key);
+    if (key === "skipStats") {
+      await new Promise((resolve) => { releaseStats = resolve; });
+      return { skipStats: { count: 3, seconds: 50 } };
+    }
+    return key === "languageHint" ? { languageHint: "uk" } : {};
+  };
+  chrome.tabs.query = () => new Promise((resolve) => { releaseTab = () => resolve([]); });
+  if (page === "options") await import("../settings/settings.js?startup");
+  else await import("../popup/popup.js?startup");
+  await tick();
+  ok(reads.filter((k) => k === "settings").length === 1 && reads.filter((k) => k === "languageHint").length === 1,
+     page + ": startup reads synced settings and local hint once");
+  if (page === "options") ok(reads.length === 4, "options: only four startup reads including whitelist and stats");
+  h.publish({ skipStats: { newValue: { count: 42, seconds: 180 } } }, "local");
+  await h.sync.set({ settings: { ...h.stored.settings, enabled: false, language: "pl" } });
+  releaseTab?.();
+  releaseStats?.();
+  await tick();
+  ok(document.documentElement.lang === "pl" && h.nodes.enabled.checked === false,
+     page + ": settings arriving during startup reach the UI");
+  const count = h.nodes[page === "options" ? "stat-count" : "skipped-count"];
+  ok(count?.textContent === "42", page + ": a late stats snapshot cannot replace a live update");
+  h.publish({ skipStats: { newValue: { count: 43, seconds: 240 } } }, "local");
+  ok(count?.textContent === "43", page + ": live stats update while the page stays open");
+  h.publish({ skipStats: { oldValue: { count: 43, seconds: 240 } } }, "local");
+  ok(count?.textContent === "0", page + ": removing stats clears both views");
+}
+
+// Even changes delivered in the middle of the initial two-area read win.
+{
+  const h = harness();
+  let release;
+  chrome.storage.local.get = () => new Promise((resolve) => { release = resolve; });
+  const loading = loadPageSettings();
+  h.publish({ settings: { newValue: { enabled: false } } }, "sync");
+  h.publish({ languageHint: { newValue: "pl" } }, "local");
+  release({ languageHint: "ru" });
+  const page = await loading;
+  ok(page.language === "pl" && page.enabled === false, "both startup snapshots yield to newer events");
+  const removal = loadPageSettings();
+  h.publish({ settings: { oldValue: h.stored.settings } }, "sync");
+  h.publish({ languageHint: { oldValue: "ru" } }, "local");
+  release({ languageHint: "ru" });
+  ok((await removal).language === "en", "a removal during startup also supersedes stale storage");
 }
 
 console.log(fails ? "FAILED" : "OK");

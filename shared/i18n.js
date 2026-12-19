@@ -134,11 +134,12 @@ export function formatDuration(totalSeconds, lang) {
 
 /**
  * Return the effective UI language.
+ * @param {string} [onHintFailure] - language to keep during a hint read failure.
  * @returns {Promise<string>} the explicit choice, browser-locale hint, or fallback.
  * @sideEffects Reads chrome.storage.sync and chrome.storage.local through loadSettings().
  */
-export async function getLanguage() {
-  const settings = await loadSettings();
+export async function getLanguage(onHintFailure) {
+  const settings = await loadSettings(onHintFailure);
   return settings.language || FALLBACK;
 }
 
@@ -198,10 +199,10 @@ export function onLanguageChange(initialLang, handler) {
 
     // Resolve both storage areas so a hint never overrides an explicit choice.
     const gen = ++generation;
-    loadSettings(currentLang)
-      .then((settings) => {
+    getLanguage(currentLang)
+      .then((language) => {
         if (gen !== generation) return; // a newer change already answered this
-        applyLanguage(settings.language);
+        applyLanguage(language);
       })
       .catch(() => {}); // a failed read leaves the page in its current language
   };

@@ -78,6 +78,26 @@ export async function loadSettings(onHintFailure) {
   return mergeSettings(raw, hint);
 }
 
+/**
+ * Take one startup snapshot for a UI page. An event received while waiting
+ * for the other storage area supersedes that part of the snapshot.
+ * @returns {Promise<object>}
+ */
+export async function loadPageSettings() {
+  let latestSync, latestHint;
+  const capture = (changes, area) => {
+    if (area === "sync" && changes[SETTINGS_KEY]) latestSync = changes[SETTINGS_KEY];
+    if (area === "local" && changes[LANG_HINT_KEY]) latestHint = changes[LANG_HINT_KEY];
+  };
+  chrome.storage.onChanged.addListener(capture);
+  try {
+    const { raw, hint } = await readSettings();
+    return mergeSettings(latestSync ? latestSync.newValue : raw, latestHint ? latestHint.newValue : hint);
+  } finally {
+    chrome.storage.onChanged.removeListener(capture);
+  }
+}
+
 // Web Locks coordinate a read-modify-write across extension pages. The local
 // queue retains per-page ordering in runtimes without a lock manager.
 const localQueues = new Map();
@@ -157,13 +177,22 @@ function writeSettings(mutate, explicitLanguage) {
 }
 
 /**
- * Load skip statistics from chrome.storage.local.
- * @returns {Promise<{count:number, seconds:number}>} skip statistics.
- * @sideEffects Reads chrome.storage.local.
+ * Bind one page-lifetime view to a local record. Subscribe before reading
+ * so a pending snapshot can never undo a more recent change or removal.
+ * @param {string} key
+ * @param {(value: any) => void} render
+ * @returns {void}
  */
-export async function loadStats() {
-  const obj = await chrome.storage.local.get(STATS_KEY);
-  return obj[STATS_KEY] || { count: 0, seconds: 0 };
+export function observeLocal(key, render) {
+  let changed = false;
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes[key]) return;
+    changed = true;
+    render(changes[key].newValue);
+  });
+  chrome.storage.local.get(key).then((obj) => {
+    if (!changed) render(obj[key]);
+  }).catch((error) => console.warn("[AutoSponsorSkipper] local read failed", error));
 }
 
 /**
@@ -180,7 +209,7 @@ export async function resetStats() {
  * @returns {Promise<string[]>} the channel whitelist.
  * @sideEffects Reads chrome.storage.local.
  */
-export async function loadWhitelist() {
+async function loadWhitelist() {
   const obj = await chrome.storage.local.get(WHITELIST_KEY);
   return obj[WHITELIST_KEY] || [];
 }

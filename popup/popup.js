@@ -10,10 +10,11 @@
  * asks the service worker to re-fetch via a GET_SEGMENTS message.
  */
 
-import { SETTINGS_KEY, STATS_KEY } from "../shared/categories.js";
-import { loadSettings, loadStats, mergeSettings } from "../shared/settingsStore.js";
+import { SETTINGS_KEY } from "../shared/categories.js";
+import { loadPageSettings, mergeSettings } from "../shared/settingsStore.js";
 import { initCheckboxes } from "../shared/settingsControls.js";
-import { t, localizePage, formatDuration, onLanguageChange } from "../shared/i18n.js";
+import { bindStats } from "../shared/statsView.js";
+import { t, localizePage, onLanguageChange } from "../shared/i18n.js";
 import { cacheKey, wlKey, isFresh } from "../shared/videoCache.js";
 import { MSG_GET_SEGMENTS } from "../shared/messaging.js";
 import { watchVideoIdFromUrl, statusView } from "./popupStatus.js";
@@ -26,7 +27,6 @@ const statusEl = document.getElementById("video-status");
 
 let settings;
 let lang = "en";
-let lastSeconds = 0; // last known stats.seconds, so a language switch can re-format it
 let currentVideoId = null; // active tab's watch videoId, or null off a watch page
 let lastStatusEntry;       // last read sbseg_ cache entry (undefined until first read)
 let lastWhitelisted = null; // recorded whitelist decision for currentVideoId; null = not yet known
@@ -111,21 +111,12 @@ async function refreshStatus() {
  *   listeners, and registers storage/language-change listeners.
  */
 async function init() {
-  // settings (sync), stats (local), and the active-tab lookup are independent —
-  // run all three round-trips at once. activeTab exposes tab.url on popup
-  // invocation; the query resolves to [] on failure so currentVideoId → null.
-  const [loaded, stats, tabs] = await Promise.all([
-    loadSettings(),
-    loadStats(),
-    chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => [])
-  ]);
-  settings = loaded;
+  // Don't delay settings listeners or controls while waiting for the active tab.
+  const activeTab = chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+  settings = await loadPageSettings();
   lang = settings.language;
   localizePage(document, lang);
-
-  lastSeconds = stats.seconds || 0;
-  countEl.textContent = String(stats.count || 0);
-  timeEl.textContent = formatDuration(lastSeconds, lang);
+  const updateStatsLanguage = bindStats(countEl, timeEl, lang);
 
   const syncCheckboxes = initCheckboxes(categoriesEl, lang, { enabled: enabledEl });
   function syncControls() {
@@ -134,27 +125,16 @@ async function init() {
   }
   syncControls();
 
-  // Show the active tab's video status (null off a watch page → hidden).
-  currentVideoId = watchVideoIdFromUrl(tabs[0] && tabs[0].url);
-  paintStatus();   // instant: "Checking…" on a watch page, hidden otherwise
-  refreshStatus(); // async cache read + optional re-check
-
   document.getElementById("open-settings").addEventListener("click", () => {
     chrome.runtime.openOptionsPage();
   });
 
-  // Keep the popup's controls in sync if settings/stats change elsewhere.
+  // Keep the popup's controls and active video in sync with storage.
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "sync" && changes[SETTINGS_KEY]) {
       settings = mergeSettings(changes[SETTINGS_KEY].newValue, lang);
       syncControls();
       paintStatus(); // a category/master/min-length change alters what WILL be skipped
-    }
-    if (area === "local" && changes[STATS_KEY]) {
-      const s = changes[STATS_KEY].newValue || { count: 0, seconds: 0 };
-      lastSeconds = s.seconds || 0;
-      countEl.textContent = String(s.count || 0);
-      timeEl.textContent = formatDuration(lastSeconds, lang);
     }
     // Repaint only when the current active video's shared cache entry changes.
     // Only a FRESH write drives a segment-data verdict; a prune removal becomes
@@ -176,9 +156,14 @@ async function init() {
   onLanguageChange(lang, (newLang) => {
     lang = newLang;
     localizePage(document, lang);
-    timeEl.textContent = formatDuration(lastSeconds, lang);
+    updateStatsLanguage(lang);
     paintStatus();
   });
+
+  const [tab] = await activeTab;
+  currentVideoId = watchVideoIdFromUrl(tab?.url);
+  paintStatus();
+  await refreshStatus();
 }
 
 init();

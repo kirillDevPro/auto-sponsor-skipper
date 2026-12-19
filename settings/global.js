@@ -12,8 +12,7 @@
 import { SETTINGS_KEY } from "../shared/categories.js";
 import { initCheckboxes } from "../shared/settingsControls.js";
 import { LANGUAGES } from "../shared/languages.js";
-import { chooseLanguage, loadSettings, mergeSettings, updateSettings } from "../shared/settingsStore.js";
-import { localizePage, onLanguageChange } from "../shared/i18n.js";
+import { chooseLanguage, mergeSettings, updateSettings } from "../shared/settingsStore.js";
 
 let savedTimer;
 
@@ -31,13 +30,12 @@ function flashSaved() {
 
 /**
  * Wire the General + Categories sections.
- * @returns {Promise<void>}
+ * @param {object} settings - initial page snapshot.
+ * @returns {(language: string) => void} update the language picker.
  * @sideEffects Reads/writes chrome.storage, builds category/language controls,
  *   adds DOM listeners, and registers storage/language-change listeners.
  */
-export async function initGlobal() {
-  let settings = await loadSettings();
-
+export function initGlobal(settings) {
   const langEl = document.getElementById("ui-language");
   const enabledEl = document.getElementById("enabled");
   const markersEl = document.getElementById("show-timeline-markers");
@@ -57,8 +55,6 @@ export async function initGlobal() {
 
   // Language selector: populate from the shipped languages (endonym labels),
   // reflect the effective language, and persist an explicit choice on change.
-  // The write triggers storage.onChanged -> onLanguageChange (below), which
-  // re-localizes the page.
   for (const { code, name } of LANGUAGES) {
     const opt = document.createElement("option");
     opt.value = code;
@@ -91,10 +87,5 @@ export async function initGlobal() {
     }
   });
 
-  // Re-localize the static page + category labels (data-i18n) live when the
-  // effective language changes. The selector and page text always move together.
-  onLanguageChange(settings.language, (lang) => {
-    langEl.value = lang;
-    localizePage(document, lang);
-  });
+  return (lang) => { langEl.value = lang; };
 }

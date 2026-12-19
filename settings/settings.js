@@ -1,23 +1,22 @@
 /**
  * settings/settings.js — options-page orchestrator. Localizes the static HTML
- * and initializes each section module. Sections are independent and each owns
- * its own storage reads/writes via the shared store.
+ * and initializes every section from one settings snapshot.
  */
 
-import { getLanguage, localizePage } from "../shared/i18n.js";
+import { localizePage, onLanguageChange } from "../shared/i18n.js";
+import { loadPageSettings } from "../shared/settingsStore.js";
 import { initTabs } from "./tabs.js";
 import { initGlobal } from "./global.js";
 import { initWhitelist } from "./whitelist.js";
 import { initStatistics } from "./statistics.js";
 
-// Localize with the selected language BEFORE first paint (getLanguage is async),
-// then wire the tab switcher and the sections. Each section also re-localizes
-// live on a language change via onLanguageChange.
 (async () => {
-  const lang = await getLanguage();
-  localizePage(document, lang);
+  const settings = await loadPageSettings();
+  localizePage(document, settings.language);
   initTabs();
-  initGlobal();
-  initWhitelist();
-  initStatistics();
+  const sections = [initGlobal(settings), initWhitelist(settings.language), initStatistics(settings.language)];
+  onLanguageChange(settings.language, (language) => {
+    localizePage(document, language);
+    for (const updateLanguage of sections) updateLanguage(language);
+  });
 })();

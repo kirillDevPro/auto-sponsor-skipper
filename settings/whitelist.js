@@ -10,8 +10,8 @@
  */
 
 import { WHITELIST_KEY } from "../shared/categories.js";
-import { loadWhitelist, updateWhitelist } from "../shared/settingsStore.js";
-import { t, getLanguage, onLanguageChange } from "../shared/i18n.js";
+import { observeLocal, updateWhitelist } from "../shared/settingsStore.js";
+import { t } from "../shared/i18n.js";
 
 // Mirrored in content/channel.js for the classic scripts. See tests/whitelist.test.mjs.
 /** Decode one stored ID. Only handles are case-insensitive. */
@@ -64,17 +64,17 @@ export function normalizeChannel(raw) {
 
 /**
  * Wire the whitelist add/list/remove UI.
- * @returns {Promise<void>}
+ * @param {string} lang
+ * @returns {(language: string) => void} update the list labels.
  * @sideEffects Reads/writes chrome.storage.local, renders the whitelist, adds
  *   DOM listeners, and registers storage/language-change listeners.
  */
-export async function initWhitelist() {
+export function initWhitelist(lang) {
   const listEl = document.getElementById("wl-list");
   const inputEl = document.getElementById("wl-input");
   const addEl = document.getElementById("wl-add");
 
-  let list = await loadWhitelist();
-  let lang = await getLanguage();
+  let list = [];
 
   /**
    * Render the current whitelist using the current language.
@@ -100,8 +100,7 @@ export async function initWhitelist() {
       btn.className = "secondary";
       btn.textContent = t(lang, "settings_remove");
       btn.addEventListener("click", async () => {
-        list = await updateWhitelist((l) => l.filter((x) => x !== ch));
-        render();
+        await updateWhitelist((l) => l.filter((x) => x !== ch));
       });
       li.append(span, btn);
       listEl.append(li);
@@ -114,11 +113,11 @@ export async function initWhitelist() {
    * @sideEffects Clears the input, writes chrome.storage.local when valid, and re-renders.
    */
   async function add() {
-    const ch = normalizeChannel(inputEl.value);
+    const raw = inputEl.value;
+    const ch = normalizeChannel(raw);
     if (!ch) return;
-    inputEl.value = "";
-    list = await updateWhitelist((l) => (l.some((item) => channelKey(item) === ch) ? l : [...l, ch]));
-    render();
+    await updateWhitelist((l) => (l.some((item) => channelKey(item) === ch) ? l : [...l, ch]));
+    if (inputEl.value === raw) inputEl.value = "";
   }
 
   addEl.addEventListener("click", add);
@@ -126,18 +125,13 @@ export async function initWhitelist() {
     if (e.key === "Enter") add();
   });
 
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes[WHITELIST_KEY]) {
-      list = changes[WHITELIST_KEY].newValue || [];
-      render();
-    }
-  });
-
-  // Re-render so "Remove" / the empty-state line re-localize on a language switch.
-  onLanguageChange(lang, (newLang) => {
-    lang = newLang;
+  observeLocal(WHITELIST_KEY, (value) => {
+    list = Array.isArray(value) ? value : [];
     render();
   });
 
-  render();
+  return (newLang) => {
+    lang = newLang;
+    render();
+  };
 }
