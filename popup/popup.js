@@ -29,7 +29,9 @@ let settings;
 let lang = "en";
 let currentVideoId = null; // active tab's watch videoId, or null off a watch page
 let lastStatusEntry;       // last read sbseg_ cache entry (undefined until first read)
-let lastWhitelisted = null; // recorded whitelist decision for currentVideoId; null = not yet known
+let lastWhitelisted;       // undefined until first read, null after a missing/removed decision
+let cacheVersion = 0;
+let refreshFailed = false;
 
 /**
  * Read a per-video whitelist-decision record into the popup's tri-state: true/false
@@ -40,7 +42,7 @@ let lastWhitelisted = null; // recorded whitelist decision for currentVideoId; n
  * @returns {boolean|null}
  */
 function whitelistedOf(wl, videoId) {
-  return wl && wl.videoId === videoId ? !!wl.whitelisted : null;
+  return wl?.videoId === videoId && typeof wl?.whitelisted === "boolean" ? wl.whitelisted : null;
 }
 
 /**
@@ -67,11 +69,52 @@ function paintStatus() {
     statusEl.hidden = true;
     return;
   }
-  const view = statusView(lastStatusEntry, settings, lastWhitelisted);
+  const entry = refreshFailed ? { status: "error" } : freshOrNull(lastStatusEntry);
+  const view = statusView(entry, settings, lastWhitelisted);
   let text = t(lang, view.key);
   if (view.count !== null) text += " " + view.count;
   statusEl.textContent = text;
   statusEl.hidden = false;
+}
+
+/**
+ * Ask for a refresh, but only report segments that reached shared storage.
+ * The worker may still return usable data to a caller when a cache write
+ * failed. Such a popup-only reply never reached the open player.
+ */
+function requestRefresh() {
+  const version = cacheVersion;
+  const fail = () => {
+    if (version !== cacheVersion) return;
+    refreshFailed = true;
+    paintStatus();
+  };
+  const timer = setTimeout(fail, 10000);
+  try {
+    chrome.runtime.sendMessage({ type: MSG_GET_SEGMENTS, videoId: currentVideoId }, async (response) => {
+      clearTimeout(timer);
+      const error = chrome.runtime.lastError;
+      if (version !== cacheVersion) return;
+      if (error || !response?.ok || response.videoId !== currentVideoId || response.status === "error") {
+        fail();
+        return;
+      }
+      // The reply can precede onChanged, or the worker can hit a warm cache.
+      try {
+        const key = cacheKey(currentVideoId);
+        const obj = await chrome.storage.local.get(key);
+        if (version !== cacheVersion) return;
+        lastStatusEntry = freshOrNull(obj[key]);
+        refreshFailed = !lastStatusEntry;
+        paintStatus();
+      } catch {
+        fail();
+      }
+    });
+  } catch {
+    clearTimeout(timer);
+    fail();
+  }
 }
 
 /**
@@ -89,19 +132,16 @@ async function refreshStatus() {
   }
   const segK = cacheKey(currentVideoId);
   const wlK = wlKey(currentVideoId);
-  const obj = await chrome.storage.local.get([segK, wlK]);
-  // Only a FRESH entry drives a segment-data verdict, so the popup never asserts
-  // "will skip" from data the content path has already discarded. A stale or
-  // missing entry is null while refetching; higher-precedence states still apply.
-  lastStatusEntry = freshOrNull(obj[segK] ?? null);
-  lastWhitelisted = whitelistedOf(obj[wlK], currentVideoId);
-  paintStatus();
-  if (!lastStatusEntry) {
-    // Stale or missing — trigger a background (re)fetch; onChanged repaints.
-    chrome.runtime.sendMessage({ type: MSG_GET_SEGMENTS, videoId: currentVideoId }, () => {
-      void chrome.runtime.lastError; // fire-and-forget; ignore transport errors
-    });
+  try {
+    const obj = await chrome.storage.local.get([segK, wlK]);
+    // Either key may already have changed independently, including a removal.
+    if (lastStatusEntry === undefined) lastStatusEntry = freshOrNull(obj[segK]);
+    if (lastWhitelisted === undefined) lastWhitelisted = whitelistedOf(obj[wlK], currentVideoId);
+  } catch {
+    refreshFailed = !lastStatusEntry;
   }
+  paintStatus();
+  if (!lastStatusEntry) requestRefresh();
 }
 
 /**
@@ -140,6 +180,8 @@ async function init() {
     // Only a FRESH write drives a segment-data verdict; a prune removal becomes
     // null, after which the higher-precedence states or "checking" apply.
     if (area === "local" && currentVideoId && changes[cacheKey(currentVideoId)]) {
+      cacheVersion++;
+      refreshFailed = false;
       lastStatusEntry = freshOrNull(changes[cacheKey(currentVideoId)].newValue || null);
       paintStatus();
     }

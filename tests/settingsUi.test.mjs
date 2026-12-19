@@ -2,6 +2,8 @@
 // extension page controls the write lock. Run: node tests/settingsUi.test.mjs
 import { DEFAULT_SETTINGS } from "../shared/categories.js";
 import { loadPageSettings } from "../shared/settingsStore.js";
+import { cacheKey, wlKey } from "../shared/videoCache.js";
+import en from "../shared/messages/en.js";
 
 let fails = 0;
 const ok = (condition, name) => {
@@ -157,6 +159,54 @@ for (const page of ["options", "popup"]) {
   h.publish({ languageHint: { oldValue: "ru" } }, "local");
   release({ languageHint: "ru" });
   ok((await removal).language === "en", "a removal during startup also supersedes stale storage");
+}
+
+// Segment and decision events are independent, including removal. A late
+// two-key local.get must not overwrite either live value with its snapshot.
+const videoId = "5GKIUKsrnKo";
+const seg = cacheKey(videoId), wl = wlKey(videoId);
+const found = { videoId, fetchedAt: Date.now(), status: "found",
+  segments: [{ start: 10, end: 30, category: "sponsor" }] };
+const allowed = { videoId, whitelisted: false };
+for (const [name, change, snapshot, expected] of [
+  ["new-list", { [wl]: { newValue: { videoId, whitelisted: true } } },
+    { [seg]: found, [wl]: allowed }, en.popup_status_whitelisted],
+  ["removed-list", { [wl]: { oldValue: allowed } },
+    { [seg]: found, [wl]: allowed }, en.popup_status_checking],
+  ["new-segments", { [seg]: { newValue: found } },
+    { [seg]: { ...found, status: "empty", segments: [] }, [wl]: allowed }, en.popup_status_will_skip + " 1"],
+  ["invalid-list", {}, { [seg]: found, [wl]: { videoId } }, en.popup_status_checking],
+  ["transport", {}, { [wl]: allowed }, en.popup_status_error],
+  ["throw", {}, { [wl]: allowed }, en.popup_status_error],
+  ["fresh-write", {}, { [wl]: allowed }, en.popup_status_will_skip + " 1"],
+  ["late-error", {}, { [wl]: allowed }, en.popup_status_will_skip + " 1"],
+  ["listed-error", {}, { [wl]: { ...allowed, whitelisted: true } }, en.popup_status_whitelisted],
+  ["failed-write", {}, { [wl]: allowed }, en.popup_status_error]
+]) {
+  const h = harness();
+  let release;
+  chrome.tabs.query = async () => [{ url: "https://www.youtube.com/watch?v=" + videoId }];
+  chrome.storage.local.get = async (keys) => {
+    if (name === "fresh-write" && keys === seg) return { [seg]: found };
+    if (!Array.isArray(keys)) return {};
+    return new Promise((resolve) => { release = () => resolve(snapshot); });
+  };
+  chrome.runtime = {
+    sendMessage(_request, done) {
+      if (name === "throw") throw new Error("worker unavailable");
+      if (name === "late-error") h.publish({ [seg]: { newValue: found } }, "local");
+      if (name === "failed-write" || name === "fresh-write") {
+        done({ ok: true, videoId, status: found.status, segments: found.segments });
+      }
+      else done(undefined);
+    }
+  };
+  await import("../popup/popup.js?" + name);
+  await tick();
+  h.publish(change, "local");
+  release();
+  await tick();
+  ok(h.nodes["video-status"].textContent === expected, "popup status after " + name);
 }
 
 console.log(fails ? "FAILED" : "OK");
