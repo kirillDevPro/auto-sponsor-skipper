@@ -1,10 +1,8 @@
 /**
  * popup/popup.js — the toolbar popup. Master on/off, per-category checkboxes
  * (from the shared catalog), skip-stat tiles, and the active-tab video status
- * line. Every settings change is a
- * read-fresh-modify-write via updateSettings so a change here can't clobber a
- * concurrent edit made in an open options tab; a chrome.storage.onChanged
- * listener keeps the popup's own controls in sync if storage changes elsewhere.
+ * line. Settings writes are serialized with the options page. Storage events
+ * keep the popup's own controls in sync with edits from other pages.
  * There is no popup-to-content messaging; the content script's own onChanged
  * listener applies settings live. The popup uses the `activeTab` permission only
  * to read the active tab's URL (to derive the watch videoId) and shows that
@@ -12,8 +10,9 @@
  * asks the service worker to re-fetch via a GET_SEGMENTS message.
  */
 
-import { CATEGORIES, SETTINGS_KEY, STATS_KEY } from "../shared/categories.js";
-import { loadSettings, updateSettings, loadStats } from "../shared/settingsStore.js";
+import { SETTINGS_KEY, STATS_KEY } from "../shared/categories.js";
+import { loadSettings, loadStats } from "../shared/settingsStore.js";
+import { initCheckboxes } from "../shared/settingsControls.js";
 import { t, localizePage, formatDuration, onLanguageChange } from "../shared/i18n.js";
 import { cacheKey, wlKey, isFresh } from "../shared/videoCache.js";
 import { MSG_GET_SEGMENTS } from "../shared/messaging.js";
@@ -54,65 +53,6 @@ function whitelistedOf(wl, videoId) {
  */
 function freshOrNull(entry) {
   return isFresh(entry, currentVideoId, Date.now()) ? entry : null;
-}
-
-/**
- * Reflect the master-enabled state in the popup controls.
- * @returns {void}
- * @sideEffects Updates the enabled checkbox and disabled body class.
- */
-function renderEnabled() {
-  enabledEl.checked = settings.enabled;
-  document.body.classList.toggle("disabled", !settings.enabled);
-}
-
-/**
- * Sync each category checkbox to the current settings without rebuilding rows.
- * @returns {void}
- * @sideEffects Updates category checkbox checked states.
- */
-function syncCategoryChecks() {
-  for (const cat of CATEGORIES) {
-    const input = document.getElementById("cat-" + cat.id);
-    if (input) input.checked = settings.categories[cat.id] === true;
-  }
-}
-
-/**
- * Build one checkbox row per category.
- * @returns {void}
- * @sideEffects Rebuilds the category list DOM and adds checkbox listeners.
- */
-function renderCategories() {
-  categoriesEl.textContent = "";
-  for (const cat of CATEGORIES) {
-    const row = document.createElement("div");
-    row.className = "cat";
-
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.id = "cat-" + cat.id;
-    input.checked = settings.categories[cat.id] === true;
-    input.addEventListener("change", async () => {
-      settings = await updateSettings((s) => {
-        s.categories[cat.id] = input.checked;
-      });
-    });
-
-    // A colored dot matching this category's timeline-marker color (single source:
-    // shared/categories.js CATEGORIES[].color, the same field the markers use).
-    const dot = document.createElement("span");
-    dot.className = "cat-dot";
-    dot.style.backgroundColor = cat.color;
-
-    const label = document.createElement("label");
-    label.htmlFor = input.id;
-    label.dataset.i18n = cat.i18nKey;
-    label.textContent = t(lang, cat.i18nKey);
-
-    row.append(input, dot, label);
-    categoriesEl.append(row);
-  }
 }
 
 /**
@@ -187,20 +127,17 @@ async function init() {
   countEl.textContent = String(stats.count || 0);
   timeEl.textContent = formatDuration(lastSeconds, lang);
 
-  renderEnabled();
-  renderCategories();
+  const syncCheckboxes = initCheckboxes(categoriesEl, lang, { enabled: enabledEl });
+  function syncControls() {
+    syncCheckboxes(settings);
+    document.body.classList.toggle("disabled", !settings.enabled);
+  }
+  syncControls();
 
   // Show the active tab's video status (null off a watch page → hidden).
   currentVideoId = watchVideoIdFromUrl(tabs[0] && tabs[0].url);
   paintStatus();   // instant: "Checking…" on a watch page, hidden otherwise
   refreshStatus(); // async cache read + optional re-check
-
-  enabledEl.addEventListener("change", async () => {
-    settings = await updateSettings((s) => {
-      s.enabled = enabledEl.checked;
-    });
-    document.body.classList.toggle("disabled", !settings.enabled);
-  });
 
   document.getElementById("open-settings").addEventListener("click", () => {
     chrome.runtime.openOptionsPage();
@@ -210,8 +147,7 @@ async function init() {
   chrome.storage.onChanged.addListener(async (changes, area) => {
     if (area === "sync" && changes[SETTINGS_KEY]) {
       settings = await loadSettings();
-      renderEnabled();
-      syncCategoryChecks();
+      syncControls();
       paintStatus(); // a category/master/min-length change alters what WILL be skipped
     }
     if (area === "local" && changes[STATS_KEY]) {
