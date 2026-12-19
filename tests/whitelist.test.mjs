@@ -33,6 +33,9 @@ for (const value of [unicode, unicode.slice(1), encoded, "youtube.com/" + encode
 eq(normalizeChannel("@Cafe\u0301"), "@caf\u00e9", "canonical composition of combining marks");
 eq(normalizeChannel("https://youtube.com/%40Mix_1"), "@mix_1", "encoded @ in a channel URL");
 eq(normalizeChannel("https://youtube.com/user/SomeUser/featured"), "user/SomeUser", "legacy channel page with suffix");
+eq(normalizeChannel("@SomeName/videos"), "@somename", "relative handle tab");
+eq(normalizeChannel("user/SomeUser?foo=bar"), "user/SomeUser", "relative legacy path with query");
+eq(normalizeChannel("channel/UCabcdefghijklmnopqrstuv/"), "channel/UCabcdefghijklmnopqrstuv", "relative id with slash");
 for (const bad of ["alice@example.com", "@foo bar", "foo @test", "https://notyoutube.com/@test",
   "https://www.youtube.com.evil.example/@test", "https://www.youtube.com/watch?v=abc&who=@test",
   "https://www.youtube.com/watch/@test", "https://example.com/channel/UCabcdefghijklmnopqrstuv",
@@ -54,6 +57,11 @@ const document = {
 const self = { __SBSKIP__: {} };
 new Function("self", "document", readFileSync(new URL("../content/channel.js", import.meta.url), "utf8"))(self, document);
 const channel = self.__SBSKIP__.channel;
+const combined = "@J\u030cmain";
+href = "https://www.youtube.com/" + encodeURIComponent(combined);
+const stored = normalizeChannel(combined);
+eq(normalizeChannel(stored), stored, "lowercasing keeps a normalized id stable");
+eq(channel.isWhitelisted([stored], "id"), true, "stored combining sequence matches the original owner URL");
 for (const value of [encoded, "@SomeName", "user/SomeUser", "c/SomeName", "channel/UCabcdefghijklmnopqrstuv"]) {
   href = "https://www.youtube.com/" + value;
   eq(channel.current(), normalizeChannel(value), "editor and owner link agree for " + value);

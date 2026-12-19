@@ -24,7 +24,7 @@ function channelKey(value) {
     return null;
   }
   if (/^@[\p{L}\p{N}][\p{L}\p{N}\p{M}._·-]*$/u.test(id) && !/[._·-]$/.test(id)) {
-    return id.toLowerCase();
+    return id.toLowerCase().normalize("NFC");
   }
   if (/^channel\/UC[A-Za-z0-9_-]+$/.test(id)) return id;
   if (/^(?:c|user)\/[\p{L}\p{N}\p{M}._·-]+$/u.test(id)) return id;
@@ -58,7 +58,7 @@ export function normalizeChannel(raw) {
     return channelFromUrl("https://" + value);
   }
   if (/^UC[A-Za-z0-9_-]{10,}$/.test(value)) return "channel/" + value;
-  if (value.includes("/") || value.startsWith("@")) return channelKey(value);
+  if (/^(?:@|channel\/|c\/|user\/)/.test(value)) return channelFromUrl("/" + value);
   return channelKey("@" + value);
 }
 

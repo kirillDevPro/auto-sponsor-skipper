@@ -18,7 +18,7 @@
       return null;
     }
     if (/^@[\p{L}\p{N}][\p{L}\p{N}\p{M}._·-]*$/u.test(id) && !/[._·-]$/.test(id)) {
-      return id.toLowerCase();
+      return id.toLowerCase().normalize("NFC");
     }
     if (/^channel\/UC[A-Za-z0-9_-]+$/.test(id)) return id;
     if (/^(?:c|user)\/[\p{L}\p{N}\p{M}._·-]+$/u.test(id)) return id;
