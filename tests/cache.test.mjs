@@ -213,5 +213,12 @@ for (const prefix of [CACHE_PREFIX, WL_PREFIX]) {
      prefix + " refreshed during pruning survives, next oldest removed");
 }
 
+// Each storage read produces a new object graph, including malformed values.
+local.get = async (keys) => structuredClone(await get(keys));
+store[WL_PREFIX + "broken"] = { fetchedAt: {} };
+await setCached("triggerAgain", "empty", [], T0 + 600000);
+ok(!(WL_PREFIX + "broken" in store) && store[WL_PREFIX + "2"],
+   "cloned invalid timestamp cannot keep a broken record over the cap");
+
 console.log(fails ? "FAILED" : "OK");
 process.exit(fails ? 1 : 0);

@@ -90,7 +90,7 @@ async function pruneIfNeeded(retry = true) {
   const candidates = groups.flatMap((keys) => oldestKeys(keys, values));
   const current = await local.get(candidates);
   const unchanged = candidates.filter((key) =>
-    key in current && current[key]?.fetchedAt === values[key]?.fetchedAt
+    key in current && entryTime(current[key]) === entryTime(values[key])
   );
   if (unchanged.length) await local.remove(unchanged);
   // Storage offers no conditional remove. Bound retries under continuous churn
@@ -98,6 +98,11 @@ async function pruneIfNeeded(retry = true) {
   if (retry && unchanged.length < candidates.length && !pruneQueued) {
     await pruneIfNeeded(false);
   }
+}
+
+/** Use the same numeric timestamp for sorting and comparing storage snapshots. */
+function entryTime(entry) {
+  return Number.isFinite(entry?.fetchedAt) ? entry.fetchedAt : 0;
 }
 
 /**
@@ -109,7 +114,7 @@ async function pruneIfNeeded(retry = true) {
  */
 function oldestKeys(keys, all) {
   const sorted = keys
-    .map((k) => ({ k, at: Number.isFinite(all[k]?.fetchedAt) ? all[k].fetchedAt : 0 }))
+    .map((k) => ({ k, at: entryTime(all[k]) }))
     .sort((a, b) => a.at - b.at);
   return sorted.slice(0, keys.length - CACHE_MAX_ENTRIES).map((x) => x.k);
 }
