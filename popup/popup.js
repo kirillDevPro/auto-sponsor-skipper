@@ -53,7 +53,7 @@ function whitelistedOf(wl, videoId) {
  * @returns {object|null}
  */
 function freshOrNull(entry) {
-  return isFresh(entry, Date.now()) ? entry : null;
+  return isFresh(entry, currentVideoId, Date.now()) ? entry : null;
 }
 
 /**

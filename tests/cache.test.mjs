@@ -41,6 +41,27 @@ ok((await getCached("vid3", T0 + 45 * 1000)) === null, "error: expires after 30s
 
 ok((await getCached("missing", T0)) === null, "missing key -> null");
 
+// Older versions may have stored malformed API data. Never replay it.
+const good = { videoId: "valid", status: "found", fetchedAt: T0,
+  segments: [{ start: 0, end: 9, category: "sponsor" }] };
+for (const [why, patch] of [
+  ["wrong video", { videoId: "different" }],
+  ["clock in the future", { fetchedAt: T0 + 1 }],
+  ["non-numeric date", { fetchedAt: String(T0) }],
+  ["unknown status", { status: "other" }],
+  ["empty with segments", { status: "empty" }],
+  ["error with segments", { status: "error" }],
+  ["bad collection", { segments: {} }],
+  ["missing row", { segments: [null] }],
+  ["bad timestamp", { segments: [{ start: "0", end: 9, category: "sponsor" }] }],
+  ["unknown category", { segments: [{ start: 0, end: 9, category: "unknown" }] }]
+]) {
+  store[CACHE_PREFIX + "valid"] = { ...good, ...patch };
+  ok((await getCached("valid", T0)) === null, why + " -> cache miss");
+}
+store[CACHE_PREFIX + "valid"] = good;
+ok((await getCached("valid", T0 + 7 * D))?.status === "found", "valid at exact TTL boundary");
+
 // --- prune: seed over the cap in isolation, then one more write triggers prune ---
 for (const k of Object.keys(store)) delete store[k];
 for (let i = 0; i < CACHE_MAX_ENTRIES + 1; i++) {

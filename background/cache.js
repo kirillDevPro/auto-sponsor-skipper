@@ -35,7 +35,7 @@ import { CACHE_PREFIX, WL_PREFIX, cacheKey, isFresh } from "../shared/videoCache
 export async function getCached(videoId, now) {
   const k = cacheKey(videoId);
   const obj = await chrome.storage.local.get(k);
-  return isFresh(obj[k], now) ? obj[k] : null; // stale/missing → treat as miss
+  return isFresh(obj[k], videoId, now) ? obj[k] : null;
 }
 
 /**

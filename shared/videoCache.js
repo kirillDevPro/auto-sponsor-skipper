@@ -12,6 +12,8 @@
  * Pure: no chrome, no DOM — headlessly testable and safe to import anywhere.
  */
 
+import { CATEGORY_IDS } from "./categories.js";
+
 /** chrome.storage.local key prefix for one segment-cache entry per video. */
 export const CACHE_PREFIX = "sbseg_";
 
@@ -52,13 +54,31 @@ export function wlKey(videoId) {
 }
 
 /**
- * Whether a cache entry is still within its status-based TTL at `now`.
- * @param {{fetchedAt:number, status:string}|null|undefined} entry
- * @param {number} now - current epoch ms.
- * @returns {boolean} true if `entry` exists and has not expired.
+ * Validate the normalized segment shape at both boundaries. Older stored
+ * results can predate validation of the SponsorBlock response.
+ * @param {object|null} segment
+ * @returns {boolean}
  */
-export function isFresh(entry, now) {
-  if (!entry) return false;
-  const ttl = TTL_MS[entry.status] ?? TTL_MS.error;
-  return now - entry.fetchedAt <= ttl;
+export function isSkipSegment(segment) {
+  return !!segment && CATEGORY_IDS.includes(segment.category) &&
+    Number.isFinite(segment.start) && segment.start >= 0 &&
+    Number.isFinite(segment.end) && segment.end > segment.start;
+}
+
+/**
+ * Whether the cache entry is valid for this video and within its status TTL.
+ * @param {object|null|undefined} entry
+ * @param {string} videoId - the id used to look up this entry.
+ * @param {number} now - current epoch ms.
+ * @returns {boolean}
+ */
+export function isFresh(entry, videoId, now) {
+  if (!entry || entry.videoId !== videoId || !Number.isFinite(entry.fetchedAt)) return false;
+  const { status, segments } = entry;
+  if (!Array.isArray(segments) || !["found", "empty", "error"].includes(status)) return false;
+  const age = now - entry.fetchedAt;
+  if (!(age >= 0 && age <= TTL_MS[status])) return false;
+  return status === "found"
+    ? segments.length > 0 && segments.every(isSkipSegment)
+    : segments.length === 0;
 }

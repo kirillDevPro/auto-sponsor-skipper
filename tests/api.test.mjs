@@ -2,6 +2,7 @@
 // + empty/error normalization. Uses a mock fetch; real crypto.subtle for hash.
 // Run: node tests/api.test.mjs
 import { fetchSegments } from "../background/sponsorBlockApi.js";
+import { API_TIMEOUT_MS } from "../background/constants.js";
 
 let fails = 0;
 const ok = (c, msg) => { if (!c) { console.log("[FAIL]", msg); fails++; } else console.log("[PASS]", msg); };
@@ -46,6 +47,59 @@ ok(rno.status === "empty", "prefix hit with no matching videoID -> empty");
 let threw = false;
 try { await fetchSegments("5GKIUKsrnKo", mockFetch(500, null)); } catch (_e) { threw = true; }
 ok(threw, "HTTP 500 throws");
+
+// One bad row must neither poison valid rows nor become a seek target.
+const rows = [
+  null, {}, { segment: [0, 3] },
+  { category: "sponsor", segment: ["0", 3] },
+  { category: "sponsor", segment: [0, null] },
+  { category: "sponsor", segment: [-1, 3] },
+  { category: "sponsor", segment: [3, 3] },
+  { category: "sponsor", segment: [4, 3] },
+  { category: "sponsor", segment: [0, Infinity] },
+  { category: "sponsor", segment: [0, 3, 4] },
+  { category: "sponsor", actionType: "mute", segment: [0, 3] },
+  { category: "other", segment: [0, 3] },
+  { category: "hook", actionType: "skip", segment: [0, 3] }
+];
+let mixed;
+try {
+  mixed = await fetchSegments("5GKIUKsrnKo", mockFetch(200, [{ videoID: "5GKIUKsrnKo", segments: rows }]));
+} catch { /* the assertion below reports a lost result */ }
+ok(mixed?.status === "found" && mixed.segments.length === 1 && mixed.segments[0].category === "hook",
+   "invalid rows are isolated, only a valid skip at zero survives");
+
+for (const malformed of [{}, [{ videoID: "5GKIUKsrnKo", segments: null }]]) {
+  let failed = false;
+  try { await fetchSegments("5GKIUKsrnKo", mockFetch(200, malformed)); } catch { failed = true; }
+  ok(failed, "malformed response is a retryable failure, not a negative cache hit");
+}
+
+// Trigger the real abort callback during JSON consumption without waiting 8s.
+{
+  const { setTimeout, clearTimeout } = globalThis;
+  let timer = null;
+  let aborted = false;
+  globalThis.setTimeout = (fn, delay) => (timer = { fn, delay });
+  globalThis.clearTimeout = (id) => { if (id === timer) timer = null; };
+  try {
+    await fetchSegments("5GKIUKsrnKo", async (_url, { signal }) => ({
+      status: 200, ok: true,
+      async json() {
+        ok(timer?.delay === API_TIMEOUT_MS, "request timeout remains armed while reading the body");
+        timer?.fn();
+        if (signal.aborted) throw new Error("body aborted");
+        return [];
+      }
+    }));
+  } catch (e) {
+    aborted = e.message === "body aborted";
+  } finally {
+    globalThis.setTimeout = setTimeout;
+    globalThis.clearTimeout = clearTimeout;
+  }
+  ok(aborted && !timer, "stalled body aborts and releases its timer");
+}
 
 console.log(fails ? "FAILED" : "OK");
 process.exit(fails ? 1 : 0);

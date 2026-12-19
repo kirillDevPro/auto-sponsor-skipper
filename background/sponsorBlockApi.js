@@ -18,6 +18,7 @@ import {
   API_TIMEOUT_MS
 } from "./constants.js";
 import { CATEGORY_IDS } from "../shared/categories.js";
+import { isSkipSegment } from "../shared/videoCache.js";
 import { sha256HexPrefix } from "./hash.js";
 
 /**
@@ -30,7 +31,7 @@ import { sha256HexPrefix } from "./hash.js";
  * @param {string} videoId - the 11-char YouTube videoID.
  * @param {typeof fetch} [fetchImpl] - injectable fetch (for headless tests).
  * @returns {Promise<SegmentResult>} normalized result; "empty" for 404 / no match.
- * @throws on network failure or non-404 HTTP error (caller caches "error").
+ * @throws on network failure, malformed data or non-404 HTTP error.
  */
 export async function fetchSegments(videoId, fetchImpl = fetch) {
   const prefix = await sha256HexPrefix(videoId, HASH_PREFIX_LEN);
@@ -46,31 +47,31 @@ export async function fetchSegments(videoId, fetchImpl = fetch) {
   // (and the content script's retry loop) waiting forever.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
-  let res;
+  let videos;
   try {
-    res = await fetchImpl(url, { method: "GET", signal: controller.signal });
+    const res = await fetchImpl(url, { method: "GET", signal: controller.signal });
+    if (res.status === 404) return { status: "empty", segments: [] };
+    if (!res.ok) throw new Error(`SponsorBlock HTTP ${res.status}`);
+    // fetch resolves on headers. Keep the deadline until the body arrives.
+    videos = await res.json();
   } finally {
     clearTimeout(timer);
   }
 
-  // 404 = nothing under this prefix; a legitimate "no segments" result.
-  if (res.status === 404) return { status: "empty", segments: [] };
-  if (!res.ok) throw new Error(`SponsorBlock HTTP ${res.status}`);
+  if (!Array.isArray(videos)) throw new Error("Invalid SponsorBlock response");
+  const mine = videos.find((v) => v?.videoID === videoId);
+  if (!mine) return { status: "empty", segments: [] };
+  if (!Array.isArray(mine.segments)) throw new Error("Invalid SponsorBlock segments");
 
-  const arr = await res.json();
-  const mine = Array.isArray(arr)
-    ? arr.find((v) => v && v.videoID === videoId)
-    : null;
-
-  if (!mine || !Array.isArray(mine.segments) || mine.segments.length === 0) {
-    return { status: "empty", segments: [] };
+  const segments = [];
+  for (const row of mine.segments) {
+    if (!Array.isArray(row?.segment) || row.segment.length !== 2) continue;
+    if (row.actionType !== undefined && row.actionType !== ACTION_TYPE) continue;
+    const [start, end] = row.segment;
+    const segment = { start, end, category: row.category };
+    if (isSkipSegment(segment)) segments.push(segment);
   }
-
-  const segments = mine.segments
-    .filter((s) => Array.isArray(s.segment) && s.segment.length === 2)
-    .map((s) => ({ start: s.segment[0], end: s.segment[1], category: s.category }))
-    .sort((a, b) => a.start - b.start);
-
+  segments.sort((a, b) => a.start - b.start);
   return segments.length
     ? { status: "found", segments }
     : { status: "empty", segments: [] };
