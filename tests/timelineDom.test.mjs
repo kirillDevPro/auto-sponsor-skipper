@@ -22,12 +22,17 @@ function run(map) {
   for (const fn of pending) fn();
 }
 class Observer {
+  targets = new Map();
   constructor(fn) { this.notify = fn; }
-  observe() { observers.add(this); }
-  disconnect() { observers.delete(this); }
+  observe(target, options) { observers.add(this); this.targets.set(target, options); }
+  disconnect() { observers.delete(this); this.targets.clear(); }
 }
-function mutate() {
-  for (const observer of [...observers]) observer.notify();
+function mutate(target = bar, attribute = null) {
+  for (const observer of [...observers]) {
+    const options = observer.targets.get(target);
+    if (!options) continue;
+    if (attribute ? options.attributeFilter?.includes(attribute) : options.childList) observer.notify();
+  }
   run(timers);
 }
 class Element extends EventTarget {
@@ -98,7 +103,7 @@ const oldBar = bar;
 player.removeChild(bar);
 bar = new Element();
 player.appendChild(bar);
-mutate();
+mutate(player);
 run(frames);
 ok(layer() && tip()?.style.display === "none", "old frame cannot appear on the replacement bar");
 oldBar.move(10);
@@ -120,11 +125,11 @@ ns.timelineMarkers.render(video, raw);
 ok(timers.size === 1 && observers.size === 1, "one bounded wait for absent player controls");
 bar = new Element();
 player.appendChild(bar);
-mutate();
+mutate(player);
 ok(layer() && tip() && observers.size === 1 && !timers.size, "bar arrival replaces its wait with one overlay observer");
 player.removeChild(bar);
 bar = null;
-mutate();
+mutate(player);
 ok(observers.size === 1 && timers.size === 1, "detaching controls returns to one bounded wait");
 ns.timelineMarkers.clear();
 ok(!timers.size && !observers.size, "navigation cancels the control wait");
@@ -135,12 +140,42 @@ ns.timelineMarkers.render(video, raw);
 bar = new Element();
 bar.getAttribute = () => "100";
 player.appendChild(bar);
-mutate();
+mutate(player);
 ok(layer()?.children[0].style.left === "10%", "late bar duration is usable before metadata");
 video.duration = 200;
 video.dispatchEvent(new Event("durationchange"));
 ok(layer()?.children[0].style.left === "5%", "video duration supersedes the earlier bar duration");
 ns.timelineMarkers.clear();
+
+video.duration = NaN;
+let ariaDuration = null;
+bar.getAttribute = () => ariaDuration;
+ns.timelineMarkers.render(video, raw);
+ariaDuration = "100";
+mutate(bar, "aria-valuemax");
+ok(layer()?.children[0].style.left === "10%", "late aria-valuemax triggers the first draw");
+ariaDuration = "200";
+mutate(bar, "aria-valuemax");
+bar.move(7);
+run(frames);
+ok(layer()?.children[0].style.left === "5%" && tip()?.style.display === "block",
+   "fallback duration changes move markers and tooltip together");
+video.duration = 100;
+video.dispatchEvent(new Event("durationchange"));
+ok(![...observers].some((o) => o.targets.get(bar)?.attributeFilter),
+   "a known video duration stops attribute observation");
+
+const wrapper = new Element();
+player.appendChild(wrapper);
+wrapper.appendChild(bar);
+mutate(player);
+wrapper.removeChild(bar);
+bar = new Element();
+wrapper.appendChild(bar);
+mutate(wrapper);
+ok(!!layer() && !!tip(), "moving the bar refreshes the observed parents for later replacements");
+ns.timelineMarkers.clear();
+ok(observers.size === 0, "bar observers disconnected after multiple moves");
 
 console.log(fails ? "FAILED" : "OK");
 process.exit(fails ? 1 : 0);

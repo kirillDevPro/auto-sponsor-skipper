@@ -39,7 +39,8 @@
 
   // Cleanup callbacks, split so removeOverlay() can drop just the overlay's
   // listeners/observer while a pending duration/bar wait survives.
-  const overlayDisposers = [];
+  let stopBarEvents = null;
+  let barObserver = null;
   let stopDurationWatch = null;
   let drawnDuration = null;
   let stopBarWait = null;
@@ -99,29 +100,28 @@
     );
   }
 
-  /** Best available duration: the <video>, else the bar's aria-valuemax; NaN if
-   *  neither is usable (computeMarkers then treats it as "not ready"). */
-  function usableDuration() {
-    const d = videoEl ? videoEl.duration : NaN;
-    if (Number.isFinite(d) && d > 0) return d;
-    const bar = findBar();
-    if (bar) {
-      const v = parseFloat(bar.getAttribute("aria-valuemax"));
-      if (Number.isFinite(v) && v > 0) return v;
-    }
-    return NaN;
-  }
-
-  function addOverlayDisposer(fn) { overlayDisposers.push(fn); }
-  function runDisposers(list) {
-    for (const d of list) { try { d(); } catch (e) { /* fail-open */ } }
-    list.length = 0;
+  /**
+   * YouTube can move an intact bar into a different wrapper. Refresh the
+   * observed parents on every draw without watching the entire player tree.
+   * Observe only the fallback duration attribute until video metadata arrives.
+   */
+  function observeBar(bar, gen, fallback) {
+    if (!barObserver) barObserver = new MutationObserver(() => scheduleReinject(gen));
+    barObserver.disconnect();
+    barObserver.observe(bar, fallback
+      ? { childList: true, attributes: true, attributeFilter: ["aria-valuemax"] }
+      : { childList: true });
+    const parent = bar.parentNode;
+    if (parent) barObserver.observe(parent, { childList: true });
+    if (parent?.parentNode) barObserver.observe(parent.parentNode, { childList: true });
   }
 
   /** Remove the overlay + tooltip + their listeners/observer; keep pending waits. */
   function removeOverlay() {
     hideTip();
-    runDisposers(overlayDisposers);
+    stopBarEvents?.();
+    barObserver?.disconnect();
+    barObserver = null;
     drawnDuration = null;
     barEl = null;
     if (layerEl && layerEl.parentNode) layerEl.parentNode.removeChild(layerEl);
@@ -143,29 +143,36 @@
   function draw(gen) {
     if (gen !== generation) return;
     if (!videoEl) { removeOverlay(); return; }
-    const duration = usableDuration();
-    if (barEl && drawnDuration === duration && layerEl?.parentNode === barEl && findBar() === barEl) {
+    const bar = findBar();
+    const fallback = !Number.isFinite(videoEl.duration) || videoEl.duration <= 0;
+    const duration = fallback ? parseFloat(bar?.getAttribute("aria-valuemax")) : videoEl.duration;
+    if (bar && barEl === bar && drawnDuration === duration && layerEl?.parentNode === bar) {
+      observeBar(bar, gen, fallback);
       if (tipEl?.parentNode !== barEl) {
         hideTip();
-        bindBar(barEl, gen);
+        bindBar(bar);
       }
       return;
     }
     const markers = computeMarkers(currentRaw, NS.settings.get(), currentWhitelisted, duration);
     if (markers?.length === 0) { removeOverlay(); return; }
     watchDuration(gen);
-    const bar = findBar();
     if (!bar) { removeOverlay(); waitForBar(gen); return; }
     stopBarWait?.();
-    if (!markers) { removeOverlay(); return; }
+    if (!markers) {
+      removeOverlay();
+      observeBar(bar, gen, fallback);
+      return;
+    }
     hideTip();
     drawnDuration = duration;
     currentMarkers = markers;
-    paint(bar, markers, gen);
+    paint(bar, markers);
+    observeBar(bar, gen, fallback);
   }
 
   /** Build the marker layer and (re)bind the bar. Idempotent — drops a prior layer. */
-  function paint(bar, markers, gen) {
+  function paint(bar, markers) {
     if (layerEl && layerEl.parentNode) layerEl.parentNode.removeChild(layerEl);
     layerEl = document.createElement("div");
     layerEl.className = "sbskip-marker-layer";
@@ -181,11 +188,11 @@
     const scrubber = bar.querySelector(".ytp-scrubber-container");
     if (scrubber && scrubber.parentNode === bar) bar.insertBefore(layerEl, scrubber);
     else bar.appendChild(layerEl);
-    bindBar(bar, gen);
+    bindBar(bar);
   }
 
-  /** Attach the tooltip listeners + the re-inject observer, once per bar. */
-  function bindBar(bar, gen) {
+  /** Attach the tooltip and its listeners once per bar. */
+  function bindBar(bar) {
     if (!tipEl) {
       tipEl = document.createElement("div");
       tipEl.className = "sbskip-tip";
@@ -193,32 +200,18 @@
     }
     if (tipEl.parentNode !== bar) bar.appendChild(tipEl);
     if (barEl === bar) return;
-    runDisposers(overlayDisposers);
+    stopBarEvents?.();
     barEl = bar;
 
     const move = (e) => onBarMove(e);
     const leave = () => hideTip();
     bar.addEventListener("mousemove", move, { passive: true });
     bar.addEventListener("mouseleave", leave, { passive: true });
-    addOverlayDisposer(() => {
+    stopBarEvents = () => {
       bar.removeEventListener("mousemove", move);
       bar.removeEventListener("mouseleave", leave);
-    });
-
-    // Re-inject if YouTube swaps out the bar, its container, or rebuilds their
-    // children (dropping our layer) — ad<->content, chapter/scrubber rebuilds,
-    // some SPA nav. Observe the childList of the bar and its two nearest ancestors,
-    // all WITHOUT subtree, so YouTube's constant descendant style churn doesn't
-    // fire this every frame (the debounced callback would otherwise still run). A
-    // swap even higher up is rare and fails soft: markers stay absent until the
-    // next navigation/settings redraw, and skipping is unaffected.
-    const parent = bar.parentNode;
-    const grandparent = parent ? parent.parentNode : null;
-    const obs = new MutationObserver(() => scheduleReinject(gen));
-    for (const root of [bar, parent, grandparent]) {
-      if (root) obs.observe(root, { childList: true });
-    }
-    addOverlayDisposer(() => obs.disconnect());
+      stopBarEvents = null;
+    };
   }
 
   /** Debounce control mutations. draw() leaves an intact overlay untouched. */
