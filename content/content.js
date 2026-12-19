@@ -12,8 +12,9 @@
 ;(() => {
   const NS = self.__SBSKIP__;
   let token = 0;
-  let lastVideoId = null; // the last videoId we committed to (distinguishes a real
-                          // navigation from a same-video retry / whitelist re-eval)
+  let watch = null;
+  let playerWait = null;
+  let retryTimer = null;
   const MAX_RETRIES = 3;
 
   /**
@@ -52,91 +53,80 @@
   }
 
   /**
-   * Load and apply segments for the current navigation target.
-   * @param {string|null} videoId - YouTube video id, or null off a watch page.
-   * @param {number} [attempt=0] - transient-failure retry count.
+   * Bind both consumers to the player present NOW. A previously observed
+   * element may have been replaced while segments or settings were loading.
+   * @param {boolean} [force] - apply new data even if the player is unchanged.
+   */
+  function bindPlayer(force = false) {
+    if (!watch || !watch.segments || !watch.whitelist) return;
+    const video = NS.videoTarget.current();
+    if (!force && watch.video === video) return;
+    if (watch.video && watch.video !== video) NS.skipNotice.clear();
+    const channel = watch.whitelist.length ? NS.channel.current() : null;
+    const whitelisted = !!(channel && watch.whitelist.includes(channel));
+    const previous = watch.video;
+    watch.video = video;
+    NS.skipEngine.apply(video, watch.segments, { whitelisted });
+    NS.timelineMarkers.render(video, watch.segments, { whitelisted });
+    if (video) writeWlRecord(watch.videoId, whitelisted);
+    else if (previous) writeWlRecord(watch.videoId, null);
+  }
+
+  /** Reuse the current data after a remount, including one after the initial timeout. */
+  function refreshPlayer(mediaEvent) {
+    if (mediaEvent || !watch?.video?.isConnected) bindPlayer();
+  }
+
+  /**
+   * Load segments for a new watch navigation or retry the current request.
+   * @param {string|null} videoId
+   * @param {number} [attempt=0]
    * @returns {Promise<void>}
-   * @sideEffects Updates engines, clears stale UI, and may schedule a retry.
    */
   async function onVideo(videoId, attempt = 0) {
     const myToken = ++token;
+    const isCurrent = () => myToken === token;
+    playerWait?.abort();
+    clearTimeout(retryTimer);
 
-    // Left the watch page: drop stale segments so a lingering miniplayer isn't
-    // skipped with the previous video's data, and let pending retries die.
-    if (!videoId) {
-      lastVideoId = null;
+    // Invalidate both consumers synchronously on navigation. Same-video
+    // refreshes keep the last valid data in service during the await.
+    if (!videoId || videoId !== watch?.videoId) {
       NS.skipEngine.clear();
       NS.timelineMarkers.clear();
       NS.skipNotice.clear();
-      return;
-    }
-
-    // Only on a REAL navigation to a different video (not a same-video retry or a
-    // whitelist re-eval): drop the previous video's skip set AND markers NOW,
-    // before the async fetch, so they stay in lockstep and neither acts on stale
-    // data during the await window below — (a) a stale re-inject/duration callback
-    // from the old marker generation can't repaint the previous segments onto the
-    // freshly mounted bar, and (b) the reused <video>'s timeupdate can't seek using
-    // the previous video's segments before apply() re-arms them. For a same-video
-    // re-eval we keep the still-valid segments/markers serving until apply()/render()
-    // refresh them after the fetch, so an unrelated whitelist edit doesn't blink
-    // enforcement or markers off.
-    if (videoId !== lastVideoId) {
-      lastVideoId = videoId;
-      NS.skipEngine.clear();
-      NS.timelineMarkers.clear();
-      NS.skipNotice.clear();
-      // Drop the previous whitelist decision for the video we are navigating TO so
-      // the popup shows "checking" until this pass re-stamps a fresh one — a stale
-      // record (e.g. the channel was whitelisted elsewhere since the last visit)
-      // must never read as the current, authoritative decision.
+      watch = null;
+      if (!videoId) return;
+      watch = { videoId, video: null, segments: null, whitelist: null };
       writeWlRecord(videoId, null);
     }
 
-    NS.log("video", videoId, attempt ? "(retry " + attempt + ")" : "");
+    const wait = new AbortController();
+    playerWait = wait;
     try {
-      let [resp, video, whitelist] = await Promise.all([
-        NS.getSegments(videoId, { isCurrent: () => myToken === token }),
-        NS.videoTarget.waitFor(),
-        NS.settings.whitelist()
+      const [resp, whitelist] = await Promise.all([
+        NS.getSegments(videoId, { isCurrent }),
+        NS.settings.whitelist(),
+        NS.videoTarget.waitFor(15000, wait.signal)
       ]);
-      if (myToken !== token) return; // navigated away — drop stale result
+      if (!isCurrent()) return;
 
-      // The <video> can appear after the wait timeout on a slow load: retry once
-      // so skipping isn't silently disabled for the rest of this navigation.
-      if (!video) {
-        video = await NS.videoTarget.waitFor(10000);
-        if (myToken !== token) return;
-      }
+      watch.segments = resp?.ok ? resp.segments || [] : [];
+      watch.whitelist = whitelist;
+      bindPlayer(true);
 
-      const channel = NS.channel.current();
-      const whitelisted = !!(channel && whitelist.includes(channel));
-      const segments = resp && resp.ok && resp.segments ? resp.segments : [];
-
-      NS.skipEngine.apply(video, segments, { whitelisted });
-      NS.timelineMarkers.render(video, segments, { whitelisted });
-      NS.log("applied", segments.length, "segments; whitelisted:", whitelisted);
-
-      // Publish the whitelist decision for the popup ONLY when a real <video> was
-      // bound — apply() attaches the timeupdate listener only for a truthy video, so
-      // with no player enforcement is inert. Leave the record cleared (popup stays
-      // "checking") rather than claiming a decision nothing is acting on. Keyed by
-      // video, disjoint from the SW's sbseg_ cache; fire-and-forget.
-      if (video) writeWlRecord(videoId, whitelisted);
-
-      // Transient failure — either a fetch error, or the service worker was
-      // unreachable after swClient exhausted its fast retries. Self-heal on a
-      // slower schedule without needing a navigation/reload.
       const transientFailure = resp && (resp.status === "error" ||
         (resp.ok === false && resp.error !== "bad videoId" && resp.error !== "context invalidated"));
       if (transientFailure && attempt < MAX_RETRIES && NS.contextAlive()) {
-        const delay = 45000 * (attempt + 1);
-        setTimeout(() => {
-          if (token === myToken && NS.contextAlive()) onVideo(videoId, attempt + 1);
-        }, delay);
+        retryTimer = setTimeout(() => {
+          if (isCurrent() && NS.contextAlive()) onVideo(videoId, attempt + 1);
+        }, 45000 * (attempt + 1));
       }
     } catch (err) {
       NS.log("onVideo error", err);
+    } finally {
+      wait.abort();
+      if (isCurrent()) playerWait = null;
     }
   }
 
@@ -158,5 +148,5 @@
   NS.settings
     .load()
     .catch(() => {})
-    .then(() => NS.navigation.start(onVideo));
+    .then(() => NS.navigation.start(onVideo, refreshPlayer));
 })();

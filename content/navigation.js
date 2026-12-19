@@ -22,25 +22,33 @@
 
   let currentId = null;
   let onVideo = null;
+  let onRefresh = null;
 
-  function check() {
+  function check(event) {
     const id = parseVideoId();
     if (id !== currentId) {
       currentId = id;
       // Fire on EVERY change, including id === null (left the watch page), so
       // the orchestrator can clear stale segments and cancel pending retries.
       if (typeof onVideo === "function") onVideo(id);
+    } else if (id && onRefresh) {
+      // The URL can stay put while YouTube replaces the player. A media
+      // event warrants a fresh lookup even if the old element is still attached.
+      onRefresh(!!event);
     }
   }
 
   NS.navigation = {
     /**
      * Begin watching for video changes.
-     * @param {(videoId: string) => void} callback
+     * @param {(videoId: string|null) => void} callback
+     * @param {(mediaEvent: boolean) => void} [refresh] - same-video check.
      */
-    start(callback) {
+    start(callback, refresh) {
       onVideo = callback;
+      onRefresh = refresh;
       document.addEventListener("yt-navigate-finish", check, true);
+      document.addEventListener("loadedmetadata", check, true);
       window.addEventListener("popstate", check, true);
       setInterval(check, 1000); // safety net — source of truth is the URL
       check(); // initial page

@@ -39,15 +39,19 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
   NS.log = () => {};
 
   NS.getSegments = async () => ({ ok: true, status: "found", segments: [{ start: 1, end: 2, category: "sponsor" }] });
-  NS.videoTarget = { waitFor: async () => (videoNull ? null : {}) }; // fake <video>; null = no player
+  let player = videoNull ? null : { isConnected: true };
+  NS.videoTarget = { waitFor: async () => player, current: () => player };
   NS.settings = { load: async () => {}, whitelist: async () => whitelist, get: () => ({}) };
   NS.channel = { current: () => channel };
   NS.skipEngine = { apply() {}, clear() {}, reapply() {} };
   NS.timelineMarkers = { render() {}, clear() {}, reapply() {} };
   NS.skipNotice = { clear() {} };
-  let onVideo = null;
+  let onVideo = null, refresh = null;
   let current = null;
-  NS.navigation = { start: (cb) => { onVideo = cb; }, currentVideoId: () => current };
+  NS.navigation = {
+    start(cb, onRefresh) { onVideo = cb; refresh = onRefresh; },
+    currentVideoId: () => current
+  };
 
   const timers = new Map();
   const schedule = (fn, delay) => { timers.set(fn, delay); return fn; };
@@ -57,6 +61,8 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
   return {
     NS, store, setCalls, removeCalls, timers,
     run: (id) => { current = id; return onVideo(id); },
+    replace(video) { if (player) player.isConnected = false; player = video; },
+    refresh: (fast = false) => refresh?.(fast),
     ready: tick,
     setRejectSet: (v) => { rejectSet = v; } // toggle set-rejection between runs
   };
@@ -163,6 +169,53 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
   retry();
   await tick();
   ok(calls.length === 1 && !calls[0].isCurrent(), "leaving a video invalidates fast and slow retries");
+}
+
+// 10. The player can change while the network is pending and again after binding.
+{
+  const c = makeContent();
+  await c.ready();
+  const applied = [], rendered = [];
+  c.NS.skipEngine.apply = (video) => applied.push(video);
+  c.NS.timelineMarkers.render = (video) => rendered.push(video);
+  let resolve, requests = 0;
+  c.NS.getSegments = () => {
+    requests++;
+    return new Promise((done) => { resolve = done; });
+  };
+  const pending = c.run("VIDEOjjjjjj");
+  const replacement = { isConnected: true };
+  c.replace(replacement);
+  resolve({ ok: true, status: "found", segments: [{ start: 5, end: 15, category: "sponsor" }] });
+  await pending;
+  ok(applied[0] === replacement && rendered[0] === replacement, "bind the player present after the response");
+  c.refresh();
+  ok(applied.length === 1 && c.setCalls.length === 1, "stable playback does not reapply or re-stamp");
+  c.replace(null);
+  c.refresh();
+  ok(applied.at(-1) === null && !c.store.sbwl_VIDEOjjjjjj, "a missing player detaches and clears the decision");
+  const later = { isConnected: true };
+  c.replace(later);
+  c.refresh(true);
+  ok(applied.at(-1) === later && rendered.at(-1) === later && c.store.sbwl_VIDEOjjjjjj?.whitelisted === false,
+     "late remount restores engine, markers and whitelist record");
+  ok(requests === 1, "a remount reuses segments without another request");
+}
+
+// 11. An abandoned load must not apply or publish onto a different watch page.
+{
+  const c = makeContent();
+  await c.ready();
+  let resolve;
+  const original = c.NS.getSegments;
+  c.NS.getSegments = () => new Promise((done) => { resolve = done; });
+  const pending = c.run("VIDEOkkkkkk");
+  c.NS.getSegments = original;
+  await c.run("VIDEOllllll");
+  resolve({ ok: true, status: "empty", segments: [] });
+  await pending;
+  ok(!c.store.sbwl_VIDEOkkkkkk && c.store.sbwl_VIDEOllllll?.whitelisted === false,
+     "older pending response cannot publish a decision after navigation");
 }
 
 console.log(fails ? "FAILED" : "OK");
