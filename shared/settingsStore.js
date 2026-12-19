@@ -78,33 +78,33 @@ export async function loadSettings(onHintFailure) {
   return mergeSettings(raw, hint);
 }
 
-/**
- * Persist the settings object to chrome.storage.sync.
- * @param {object} settings - settings object to store; language may be absent.
- * @returns {Promise<void>}
- * @sideEffects Writes chrome.storage.sync.
- */
-export async function saveSettings(settings) {
-  await chrome.storage.sync.set({ [SETTINGS_KEY]: settings });
-}
+// Web Locks coordinate a read-modify-write across extension pages. The local
+// queue retains per-page ordering in runtimes without a lock manager.
+const localQueues = new Map();
 
-// Writes from one page are serialized through this chain so two rapid calls
-// can't both read the old value before either saves (an intra-page lost update).
-let settingsChain = Promise.resolve();
+/**
+ * Serialize changes to one storage item, keeping different items independent.
+ * @template T
+ * @param {string} key
+ * @param {() => Promise<T>} operation
+ * @returns {Promise<T>}
+ */
+function serializeWrite(key, operation) {
+  const locks = globalThis.navigator?.locks;
+  if (locks?.request) return locks.request(key, operation);
+  const run = (localQueues.get(key) || Promise.resolve()).then(operation);
+  localQueues.set(key, run.catch(() => {}));
+  return run;
+}
 
 /**
  * Read the CURRENT settings from storage, apply `mutate` to that fresh copy,
- * and write its persistable fields back — with calls from this page serialized
- * so they can't interleave. Reading fresh each time means a stale in-memory snapshot in one
- * surface (e.g. a long-lived options tab) can't clobber a change made in
- * another (the popup). Each handler should change only the field it owns inside
- * `mutate`. (Two DIFFERENT pages writing within the same storage round-trip is
- * an inherent chrome.storage race with a sub-millisecond window; not worth a
- * cross-context lock for a settings UI.)
+ * and write its persistable fields back while holding the settings lock.
+ * Capture the input at event time and mutate only the field that changed.
  * @param {(settings: object) => void} mutate
  * @returns {Promise<object>} the resolved settings after mutation.
  * @sideEffects Reads chrome.storage.sync and chrome.storage.local, then writes
- *   chrome.storage.sync through the serialized chain.
+ *   chrome.storage.sync while holding the settings lock.
  */
 export function updateSettings(mutate) {
   return writeSettings(mutate, false);
@@ -117,7 +117,7 @@ export function updateSettings(mutate) {
  * @param {string} code - a shipped language code.
  * @returns {Promise<object>} the resolved settings after the explicit choice.
  * @sideEffects Reads chrome.storage.sync and chrome.storage.local, then writes
- *   chrome.storage.sync through the serialized chain.
+ *   chrome.storage.sync while holding the settings lock.
  */
 export function chooseLanguage(code) {
   return writeSettings((s) => {
@@ -140,10 +140,10 @@ export function chooseLanguage(code) {
  * @param {boolean} explicitLanguage - true when this write IS a language choice.
  * @returns {Promise<object>} the resolved settings (language included).
  * @sideEffects Reads chrome.storage.sync and chrome.storage.local, then writes
- *   chrome.storage.sync through the serialized chain.
+ *   chrome.storage.sync while holding the settings lock.
  */
 function writeSettings(mutate, explicitLanguage) {
-  const run = settingsChain.then(async () => {
+  return serializeWrite(SETTINGS_KEY, async () => {
     const { raw, hint } = await readSettings();
     const hadExplicitLanguage = !!(raw && typeof raw.language === "string");
     const settings = mergeSettings(raw, hint);
@@ -151,11 +151,9 @@ function writeSettings(mutate, explicitLanguage) {
 
     const toStore = Object.assign({}, settings);
     if (!explicitLanguage && !hadExplicitLanguage) delete toStore.language;
-    await saveSettings(toStore);
+    await chrome.storage.sync.set({ [SETTINGS_KEY]: toStore });
     return settings;
   });
-  settingsChain = run.catch(() => {}); // keep the chain alive after a failure
-  return run;
 }
 
 /**
@@ -188,19 +186,6 @@ export async function loadWhitelist() {
 }
 
 /**
- * Persist the channel whitelist array.
- * @param {string[]} list - normalized channel ids/handles.
- * @returns {Promise<void>}
- * @sideEffects Writes chrome.storage.local.
- */
-export async function saveWhitelist(list) {
-  await chrome.storage.local.set({ [WHITELIST_KEY]: list });
-}
-
-// Serializes whitelist writes from this page, same rationale as updateSettings.
-let whitelistChain = Promise.resolve();
-
-/**
  * Read the CURRENT whitelist, transform it, and write it back — serialized and
  * read-fresh so two open options tabs can't clobber each other's edits.
  * @param {(list: string[]) => string[]} transform - returns the new array.
@@ -208,12 +193,10 @@ let whitelistChain = Promise.resolve();
  * @sideEffects Reads and writes chrome.storage.local through the serialized chain.
  */
 export function updateWhitelist(transform) {
-  const run = whitelistChain.then(async () => {
+  return serializeWrite(WHITELIST_KEY, async () => {
     const list = await loadWhitelist();
     const next = transform(list.slice()) || [];
-    await saveWhitelist(next);
+    await chrome.storage.local.set({ [WHITELIST_KEY]: next });
     return next;
   });
-  whitelistChain = run.catch(() => {});
-  return run;
 }
