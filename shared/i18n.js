@@ -50,7 +50,7 @@ import tr from "./messages/tr.js";
 import uk from "./messages/uk.js";
 import zh_CN from "./messages/zh_CN.js";
 import { FALLBACK, toBcp47 } from "./languages.js";
-import { SETTINGS_KEY } from "./categories.js";
+import { LANG_HINT_KEY, SETTINGS_KEY } from "./categories.js";
 import { loadSettings } from "./settingsStore.js";
 
 /**
@@ -153,13 +153,13 @@ export async function getLanguage() {
  * But when the field IS present it is the whole answer, so the common case (the
  * user switching languages) is handled straight from the record: no second
  * round-trip to race, and no storage failure that can swallow their switch.
- * Only the hint case asks storage, and a generation counter drops a read that a
- * newer event has already superseded.
+ * The hint case (including an install-time hint arriving late) asks storage,
+ * and a generation counter drops a read superseded by a newer event.
  * @param {string} initialLang - the caller's current language.
  * @param {(lang: string) => void} handler - called with the new language code.
  * @returns {() => void} an unsubscribe function.
  * @sideEffects Registers a chrome.storage.onChanged listener until unsubscribed;
- *   reads storage only when the changed settings carry no language field.
+ *   reads storage when the effective language may depend on the local hint.
  */
 export function onLanguageChange(initialLang, handler) {
   let currentLang = initialLang || FALLBACK;
@@ -178,15 +178,16 @@ export function onLanguageChange(initialLang, handler) {
   };
 
   /**
-   * Resolve a sync settings change without allowing an older hint read to win.
+   * Resolve a settings or hint change without allowing an older read to win.
    * @param {object} changes - chrome.storage change records keyed by storage key.
    * @param {string} area - the storage area that emitted the change.
    * @returns {void}
    * @sideEffects May read storage and invoke the caller's handler.
    */
   const listener = (changes, area) => {
-    if (area !== "sync" || !changes[SETTINGS_KEY]) return;
-    const stored = changes[SETTINGS_KEY].newValue;
+    const synced = area === "sync" && changes[SETTINGS_KEY];
+    if (!synced && !(area === "local" && changes[LANG_HINT_KEY])) return;
+    const stored = synced && synced.newValue;
     const explicit = stored && stored.language;
 
     if (typeof explicit === "string") {
@@ -195,7 +196,7 @@ export function onLanguageChange(initialLang, handler) {
       return;
     }
 
-    // No stored language: it comes from the hint, which lives in another area.
+    // Resolve both storage areas so a hint never overrides an explicit choice.
     const gen = ++generation;
     loadSettings()
       .then((settings) => {
@@ -205,5 +206,8 @@ export function onLanguageChange(initialLang, handler) {
       .catch(() => {}); // a failed read leaves the page in its current language
   };
   chrome.storage.onChanged.addListener(listener);
-  return () => chrome.storage.onChanged.removeListener(listener);
+  return () => {
+    generation++;
+    chrome.storage.onChanged.removeListener(listener);
+  };
 }

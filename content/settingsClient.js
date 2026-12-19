@@ -9,11 +9,26 @@
 ;(() => {
   const NS = self.__SBSKIP__;
   let cache = null;
+  let storedSettings;
+  // An onChanged event can arrive while a different storage area is still
+  // loading. Invalidate only the outdated part of the read.
+  let settingsVersion = 0;
+  let hintVersion = 0;
 
   // The browser-locale language hint (chrome.storage.local), which applies only
   // until the user picks a language. Cached from load() so the sync-storage
   // onChanged path can re-merge without a second read.
   let langHint = null;
+
+  /** A local hint is optional. Its failure must never discard synced settings. */
+  async function readHint() {
+    try {
+      const local = await chrome.storage.local.get(NS.STORAGE.LANG_HINT_KEY);
+      return local[NS.STORAGE.LANG_HINT_KEY];
+    } catch {
+      return langHint;
+    }
+  }
 
   /**
    * Merge a stored (possibly partial) settings object over DEFAULTS.
@@ -55,12 +70,15 @@
      * @sideEffects Reads chrome.storage.sync + chrome.storage.local, updates the cache.
      */
     async load() {
-      const [synced, local] = await Promise.all([
+      const settingsRead = ++settingsVersion;
+      const hintRead = ++hintVersion;
+      const [synced, hint] = await Promise.all([
         chrome.storage.sync.get(NS.STORAGE.SETTINGS_KEY),
-        chrome.storage.local.get(NS.STORAGE.LANG_HINT_KEY)
+        readHint()
       ]);
-      langHint = local[NS.STORAGE.LANG_HINT_KEY] || null;
-      cache = merge(synced[NS.STORAGE.SETTINGS_KEY], langHint);
+      if (settingsRead === settingsVersion) storedSettings = synced[NS.STORAGE.SETTINGS_KEY];
+      if (hintRead === hintVersion) langHint = hint;
+      cache = merge(storedSettings, langHint);
       return cache;
     },
     /**
@@ -126,7 +144,9 @@
       const prev = cache;
       // Always refresh the cache (so NS.i18n.catName sees the new language), but
       // reapply skipping/markers only when a content-relevant field changed.
-      cache = merge(changes[NS.STORAGE.SETTINGS_KEY].newValue, langHint);
+      settingsVersion++;
+      storedSettings = changes[NS.STORAGE.SETTINGS_KEY].newValue;
+      cache = merge(storedSettings, langHint);
       if (typeof NS.onSettingsChanged === "function" && affectsContent(prev, cache)) {
         NS.onSettingsChanged(cache);
       }
@@ -138,6 +158,11 @@
       if (prev && prev.showSkipNotice && !cache.showSkipNotice && NS.skipNotice) {
         NS.skipNotice.clear();
       }
+    }
+    if (area === "local" && changes[NS.STORAGE.LANG_HINT_KEY]) {
+      hintVersion++;
+      langHint = changes[NS.STORAGE.LANG_HINT_KEY].newValue;
+      cache = merge(storedSettings, langHint);
     }
     // The whitelist lives in local storage; a change must re-evaluate the
     // current channel so whitelisting/un-whitelisting applies without a reload.

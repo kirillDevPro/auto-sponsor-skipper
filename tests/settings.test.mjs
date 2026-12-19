@@ -2,7 +2,7 @@
 // path — the shared store (popup + options) and the content-side client — so a
 // write from one surface can't silently drop the flag. Run: node tests/settings.test.mjs
 import { readFileSync } from "node:fs";
-import { mergeSettings } from "../shared/settingsStore.js";
+import { chooseLanguage, loadSettings, mergeSettings, updateSettings } from "../shared/settingsStore.js";
 import { DEFAULT_SETTINGS } from "../shared/categories.js";
 
 let fails = 0;
@@ -64,8 +64,6 @@ ok(mergeSettings({ minSegmentLength: 10 }).minSegmentLength === 10, "shared: exp
       local: { async get(k) { return k in local ? { [k]: local[k] } : {}; } }
     }
   };
-  const { updateSettings, chooseLanguage } = await import("../shared/settingsStore.js");
-
   const view = await updateSettings((s) => { s.categories.intro = false; });
   ok(sync.settings.language === undefined,
      "store: an unrelated write does NOT persist the hint (it stays machine-local)");
@@ -205,6 +203,63 @@ delete localStore["languageHint"];
 
   fire({ ...base, language: "ru", enabled: false, categories: { ...base.categories, sponsor: false }, showTimelineMarkers: false, showSkipNotice: true });
   ok(noticeCleared === 1, "content: turning showSkipNotice ON does not call clear()");
+}
+
+// Startup reads from two storage areas can resolve after a newer change event.
+{
+  const self = {};
+  let changed, finishHint;
+  const storage = {
+    sync: { async get() { return { settings: { enabled: true } }; } },
+    local: { get() { return new Promise((resolve) => { finishHint = resolve; }); } },
+    onChanged: { addListener(fn) { changed = fn; } }
+  };
+  for (const file of ["config", "settingsClient"]) {
+    new Function("self", "chrome", readFileSync(new URL("../content/" + file + ".js", import.meta.url), "utf8"))(
+      self, { storage }
+    );
+  }
+  const ns = self.__SBSKIP__;
+  let reapplications = 0;
+  ns.onSettingsChanged = () => { reapplications++; };
+  const loading = ns.settings.load();
+  changed({ settings: { newValue: { enabled: false } } }, "sync");
+  finishHint({ languageHint: "uk" });
+  await loading;
+  ok(ns.settings.get().enabled === false, "late startup read cannot re-enable skipping");
+  ok(ns.settings.get().language === "uk", "hint still resolves alongside a newer sync change");
+
+  const reload = ns.settings.load();
+  changed({ languageHint: { newValue: "pl" } }, "local");
+  finishHint({ languageHint: "en" });
+  await reload;
+  ok(ns.settings.get().language === "pl", "late local read cannot overwrite a newer hint");
+  changed({ settings: { newValue: { enabled: false, language: "ru" } } }, "sync");
+  const before = reapplications;
+  changed({ languageHint: { newValue: "en" } }, "local");
+  ok(ns.settings.get().language === "ru" && !ns.settings.get().enabled && reapplications === before,
+     "local hint change respects explicit language and does not reapply");
+  changed({ settings: { newValue: { enabled: false } } }, "sync");
+  ok(ns.settings.get().language === "en", "clearing an explicit language uses the latest hint");
+
+  storage.sync.get = async () => ({ settings: { enabled: false } });
+  storage.local.get = async () => { throw new Error("local hint unavailable"); };
+  let resolved;
+  try { resolved = await ns.settings.load(); } catch { /* asserted below */ }
+  ok(resolved?.enabled === false, "content preserves the master switch when the hint read fails");
+
+  // The UI can still read and update synced settings without a local hint.
+  globalThis.chrome = { storage };
+  let written, loaded;
+  storage.sync.set = async (value) => { written = value.settings; };
+  try {
+    loaded = await loadSettings();
+    await updateSettings((s) => { s.showTimelineMarkers = false; });
+  } catch { /* a failed read or write is caught by the assertions below */ }
+  ok(loaded?.enabled === false && loaded.language === "en", "UI loads synced settings without a hint");
+  ok(written?.enabled === false && written.showTimelineMarkers === false && !("language" in written),
+     "hint outage does not block writes or persist the fallback language");
+  delete globalThis.chrome;
 }
 
 console.log(fails ? "FAILED" : "OK");

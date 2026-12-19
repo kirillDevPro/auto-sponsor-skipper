@@ -49,6 +49,22 @@ export function mergeSettings(stored, langHint) {
   };
 }
 
+/** A missing local language hint must not prevent a synced read or write. */
+async function readHint() {
+  try {
+    const local = await chrome.storage.local.get(LANG_HINT_KEY);
+    return local[LANG_HINT_KEY];
+  } catch {
+    return undefined;
+  }
+}
+
+/** Read the raw settings and optional hint together, preserving their origins. */
+async function readSettings() {
+  const [synced, hint] = await Promise.all([chrome.storage.sync.get(SETTINGS_KEY), readHint()]);
+  return { raw: synced[SETTINGS_KEY], hint };
+}
+
 /**
  * Load merged settings: the synced settings object, plus the local browser-locale
  * language hint that applies until the user picks a language.
@@ -56,11 +72,8 @@ export function mergeSettings(stored, langHint) {
  * @sideEffects Reads chrome.storage.sync and chrome.storage.local.
  */
 export async function loadSettings() {
-  const [synced, local] = await Promise.all([
-    chrome.storage.sync.get(SETTINGS_KEY),
-    chrome.storage.local.get(LANG_HINT_KEY)
-  ]);
-  return mergeSettings(synced[SETTINGS_KEY], local[LANG_HINT_KEY]);
+  const { raw, hint } = await readSettings();
+  return mergeSettings(raw, hint);
 }
 
 /**
@@ -129,13 +142,9 @@ export function chooseLanguage(code) {
  */
 function writeSettings(mutate, explicitLanguage) {
   const run = settingsChain.then(async () => {
-    const [synced, local] = await Promise.all([
-      chrome.storage.sync.get(SETTINGS_KEY),
-      chrome.storage.local.get(LANG_HINT_KEY)
-    ]);
-    const raw = synced[SETTINGS_KEY];
+    const { raw, hint } = await readSettings();
     const hadExplicitLanguage = !!(raw && typeof raw.language === "string");
-    const settings = mergeSettings(raw, local[LANG_HINT_KEY]);
+    const settings = mergeSettings(raw, hint);
     mutate(settings);
 
     const toStore = Object.assign({}, settings);
