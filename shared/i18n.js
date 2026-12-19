@@ -198,7 +198,7 @@ export function onLanguageChange(initialLang, handler) {
 
     // Resolve both storage areas so a hint never overrides an explicit choice.
     const gen = ++generation;
-    loadSettings()
+    loadSettings(currentLang)
       .then((settings) => {
         if (gen !== generation) return; // a newer change already answered this
         applyLanguage(settings.language);
