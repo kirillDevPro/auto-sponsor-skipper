@@ -99,6 +99,7 @@ export function initWhitelist(lang) {
       const btn = document.createElement("button");
       btn.className = "secondary";
       btn.textContent = t(lang, "settings_remove");
+      btn.setAttribute("aria-label", btn.textContent + " " + ch);
       btn.addEventListener("click", async () => {
         await updateWhitelist((l) => l.filter((x) => x !== ch));
       });
@@ -115,14 +116,20 @@ export function initWhitelist(lang) {
   async function add() {
     const raw = inputEl.value;
     const ch = normalizeChannel(raw);
-    if (!ch) return;
+    if (!ch) {
+      inputEl.setCustomValidity(t(lang, "settings_whitelist_hint"));
+      inputEl.reportValidity();
+      return;
+    }
+    inputEl.setCustomValidity("");
     await updateWhitelist((l) => (l.some((item) => channelKey(item) === ch) ? l : [...l, ch]));
     if (inputEl.value === raw) inputEl.value = "";
   }
 
   addEl.addEventListener("click", add);
+  inputEl.addEventListener("input", () => inputEl.setCustomValidity(""));
   inputEl.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") add();
+    if (e.key === "Enter" && !e.isComposing && !e.repeat) add();
   });
 
   observeLocal(WHITELIST_KEY, (value) => {
@@ -132,6 +139,7 @@ export function initWhitelist(lang) {
 
   return (newLang) => {
     lang = newLang;
+    if (inputEl.validity?.customError) inputEl.setCustomValidity(t(lang, "settings_whitelist_hint"));
     render();
   };
 }

@@ -8,12 +8,13 @@
     <header>
       <h1 data-i18n="extName">Auto Sponsor Skipper</h1>
       <label class="switch" data-i18n-title="popup_enabled">
-        <input type="checkbox" id="enabled" />
+        <input type="checkbox" role="switch" id="enabled" aria-labelledby="master-label" />
         <span class="slider"></span>
+        <span id="master-label" hidden data-i18n="popup_enabled"></span>
       </label>
     </header>
 
-    <p id="video-status" class="video-status" hidden></p>
+    <p id="video-status" class="video-status" role="status" hidden></p>
 
     <h2 data-i18n="popup_categories">Skip these segments</h2>
     <div id="categories"></div>

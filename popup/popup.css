@@ -10,9 +10,9 @@
 
   /* Primary */
   --md-sys-color-primary: #60A5FA;
-  --md-sys-color-on-primary: #FFFFFF;
+  --md-sys-color-on-primary: #0B1220;
   --md-sys-color-primary-container: #2563EB;
-  --md-sys-color-on-primary-container: #DBEAFE;
+  --md-sys-color-on-primary-container: #FFFFFF;
 
   /* Surface */
   --md-sys-color-surface: #1E1E21;
@@ -28,9 +28,13 @@
   --md-sys-color-outline: #6B6B75;
   --md-sys-color-outline-variant: #505058;
 
+  /* Semantic */
+  --md-sys-color-error: #FCA5A5;
+
   /* Elevation shadows */
   --md-sys-elevation-1: 0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.3);
   --md-sys-elevation-2: 0 4px 6px rgba(0, 0, 0, 0.4), 0 2px 4px rgba(0, 0, 0, 0.3);
+  --md-sys-elevation-3: 0 10px 15px rgba(0, 0, 0, 0.4), 0 4px 6px rgba(0, 0, 0, 0.3);
 
   /* Motion */
   --md-sys-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
@@ -39,6 +43,8 @@
   /* Shape */
   --md-sys-shape-corner-small: 8px;
   --md-sys-shape-corner-medium: 12px;
+  --md-sys-shape-corner-large: 16px;
+  --md-sys-shape-corner-extra-large: 28px;
   --md-sys-shape-corner-full: 100px;
 }
 
@@ -92,15 +98,19 @@ header h1 {
 }
 
 .switch input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
   opacity: 0;
-  width: 0;
-  height: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
 }
 
 .slider {
   position: absolute;
   inset: 0;
-  cursor: pointer;
+  pointer-events: none;
   border-radius: var(--md-sys-shape-corner-full);
   background-color: var(--md-sys-color-surface-container-highest);
   transition: background-color var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
@@ -121,6 +131,13 @@ header h1 {
 
 .switch input:checked + .slider { background-color: var(--md-sys-color-primary); }
 .switch input:checked + .slider::before { transform: translateX(18px); }
+
+.switch input:focus-visible + .slider,
+.cat input:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 3px;
+}
 
 /* === SECTION HEADING === */
 h2 {

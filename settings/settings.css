@@ -10,9 +10,9 @@
 
   /* Primary */
   --md-sys-color-primary: #60A5FA;
-  --md-sys-color-on-primary: #FFFFFF;
+  --md-sys-color-on-primary: #0B1220;
   --md-sys-color-primary-container: #2563EB;
-  --md-sys-color-on-primary-container: #DBEAFE;
+  --md-sys-color-on-primary-container: #FFFFFF;
 
   /* Surface */
   --md-sys-color-surface: #1E1E21;
@@ -29,8 +29,7 @@
   --md-sys-color-outline-variant: #505058;
 
   /* Semantic */
-  --md-sys-color-error: #EF4444;
-  --md-sys-color-on-error: #FFFFFF;
+  --md-sys-color-error: #FCA5A5;
 
   /* Elevation shadows */
   --md-sys-elevation-1: 0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.3);
@@ -51,6 +50,12 @@
 
 * { box-sizing: border-box; }
 
+button:focus-visible,
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 3px;
+}
+
 body {
   margin: 0;
   padding: 32px 16px 64px;
@@ -64,6 +69,7 @@ body {
 
 /* === CONTAINER CARD === */
 main {
+  overflow-wrap: anywhere;
   max-width: 720px;
   margin: 0 auto;
   background-color: var(--md-sys-color-surface-container-low);
@@ -92,6 +98,8 @@ h1 {
 
 .tab {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font: inherit;
   font-size: 0.9375rem;
   font-weight: 500;
@@ -340,7 +348,8 @@ button.secondary:hover {
   margin-bottom: 12px;
 }
 
-.wl-add input { flex: 1; }
+.wl-add input { flex: 1; min-width: 0; }
+.wl-add input:invalid { border-color: var(--md-sys-color-error); }
 
 ul.wl {
   list-style: none;
@@ -444,3 +453,20 @@ ul.wl li button.secondary {
 }
 
 .about a:hover { text-decoration: underline; }
+
+/* Preserve the label and full control width in narrow windows and at high zoom. */
+@media (max-width: 520px) {
+  body { padding: 12px 8px 32px; }
+  h1 { font-size: 1.375rem; padding: 20px 16px 12px; }
+  section { padding: 12px 16px 20px; }
+  .tabs { padding: 4px 16px 8px; }
+  .tab { padding: 10px 8px; }
+  .language-field, .wl-add {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  select { min-width: 0; width: 100%; }
+  .stats { grid-template-columns: minmax(0, 1fr); }
+  ul.wl li { flex-wrap: wrap; }
+}

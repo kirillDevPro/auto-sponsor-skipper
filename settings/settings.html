@@ -6,9 +6,9 @@
   </head>
   <body>
     <main>
-      <h1 data-i18n="settings_title">Auto Sponsor Skipper — Settings</h1>
+      <h1 id="page-title" data-i18n="settings_title">Auto Sponsor Skipper — Settings</h1>
 
-      <nav class="tabs" role="tablist">
+      <nav class="tabs" role="tablist" aria-labelledby="page-title">
         <button class="tab active" id="tab-settings" data-tab="settings" role="tab"
                 aria-selected="true" aria-controls="panel-settings" data-i18n="tab_settings">Settings</button>
         <button class="tab" id="tab-statistics" data-tab="statistics" role="tab"
@@ -18,7 +18,7 @@
       <div class="tab-panel active" id="panel-settings" data-panel="settings" role="tabpanel" aria-labelledby="tab-settings">
         <section>
           <h2 data-i18n="settings_general">General</h2>
-          <div class="field">
+          <div class="field language-field">
             <label class="block" for="ui-language" data-i18n="settings_language">Language</label>
             <select id="ui-language"></select>
           </div>
@@ -36,8 +36,8 @@
           </div>
           <div>
             <label class="block" for="min-length" data-i18n="settings_min_length">Minimum segment length (seconds)</label>
-            <div class="hint" data-i18n="settings_min_length_hint"></div>
-            <input type="number" id="min-length" min="0" step="1" value="3" />
+            <div class="hint" id="min-length-hint" data-i18n="settings_min_length_hint"></div>
+            <input type="number" id="min-length" aria-describedby="min-length-hint" min="0" step="1" value="3" />
             <span class="saved" id="general-saved" data-i18n="settings_saved">Saved</span>
           </div>
         </section>
@@ -48,10 +48,11 @@
         </section>
 
         <section>
-          <h2 data-i18n="settings_whitelist">Channel whitelist</h2>
-          <div class="hint" data-i18n="settings_whitelist_hint"></div>
+          <h2 id="whitelist-title" data-i18n="settings_whitelist">Channel whitelist</h2>
+          <div class="hint" id="whitelist-hint" data-i18n="settings_whitelist_hint"></div>
           <div class="wl-add">
-            <input type="text" id="wl-input" data-i18n-placeholder="settings_whitelist_placeholder" />
+            <input type="text" id="wl-input" aria-labelledby="whitelist-title" aria-describedby="whitelist-hint"
+                   data-i18n-placeholder="settings_whitelist_placeholder" />
             <button id="wl-add" data-i18n="settings_whitelist_add">Add</button>
           </div>
           <ul class="wl" id="wl-list"></ul>
