@@ -181,6 +181,7 @@ for (const [name, change, snapshot, expected] of [
   ["fresh-write", {}, { [wl]: allowed }, en.popup_status_will_skip + " 1"],
   ["late-error", {}, { [wl]: allowed }, en.popup_status_will_skip + " 1"],
   ["prune-error", {}, { [wl]: allowed }, en.popup_status_error],
+  ["error-prune", {}, { [wl]: allowed }, en.popup_status_error],
   ["listed-error", {}, { [wl]: { ...allowed, whitelisted: true } }, en.popup_status_whitelisted],
   ["failed-write", {}, { [wl]: allowed }, en.popup_status_error]
 ]) {
@@ -197,6 +198,11 @@ for (const [name, change, snapshot, expected] of [
       if (name === "throw") throw new Error("worker unavailable");
       if (name === "late-error") h.publish({ [seg]: { newValue: found } }, "local");
       if (name === "prune-error") h.publish({ [seg]: { oldValue: found } }, "local");
+      if (name === "error-prune") {
+        done(undefined);
+        h.publish({ [seg]: { oldValue: found } }, "local");
+        return;
+      }
       if (name === "failed-write" || name === "fresh-write") {
         done({ ok: true, videoId, status: found.status, segments: found.segments });
       }
@@ -215,13 +221,17 @@ for (const [name, change, snapshot, expected] of [
 // whitelist decision. A separate read must still yield to a newer removal.
 for (const removed of [false, true]) {
   const h = harness();
+  let requests = 0;
   chrome.tabs.query = async () => [{ url: "https://www.youtube.com/watch?v=" + videoId }];
   chrome.storage.local.get = async (keys) => {
     if (Array.isArray(keys)) throw new Error("transient read failure");
     if (keys === wl && removed) h.publish({ [wl]: { oldValue: allowed } }, "local");
-    return { [wl]: allowed, [seg]: found };
+    if (keys === wl) return { [wl]: allowed };
+    if (keys === seg) return { [seg]: found };
+    return {};
   };
   chrome.runtime = { sendMessage(_request, done) {
+    requests++;
     h.publish({ [seg]: { newValue: found } }, "local");
     done({ ok: true, videoId, status: "found", segments: found.segments });
   } };
@@ -229,6 +239,7 @@ for (const removed of [false, true]) {
   await tick();
   const expected = removed ? en.popup_status_checking : en.popup_status_will_skip + " 1";
   ok(h.nodes["video-status"].textContent === expected, "recover separate decision, removal = " + removed);
+  ok(requests === 1, "recovery performs exactly one segment lookup, removal = " + removed);
 }
 
 // An entry can expire while the popup stays open. Recheck on the next

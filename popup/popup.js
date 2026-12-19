@@ -193,11 +193,13 @@ async function init() {
     // null, after which the higher-precedence states or "checking" apply.
     if (area === "local" && currentVideoId && changes[cacheKey(currentVideoId)]) {
       cacheVersion++;
-      refreshFailed = false;
       lastStatusEntry = freshOrNull(changes[cacheKey(currentVideoId)].newValue || null);
       // Only a usable update answers an outstanding request. A removal
       // invalidates old snapshots but cannot hide a later transport failure.
-      if (lastStatusEntry) refreshId++;
+      if (lastStatusEntry) {
+        refreshId++;
+        refreshFailed = false;
+      }
       paintStatus();
     }
     // Recompute the recorded whitelist decision when it changes for this video
