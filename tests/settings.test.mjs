@@ -154,8 +154,7 @@ await self.__SBSKIP__.settings.load();
 ok(self.__SBSKIP__.settings.get().language === "uk", "content: hint still applies after a reload with no choice");
 delete localStore["languageHint"];
 
-// --- content: a language-ONLY change must NOT trigger onSettingsChanged (which
-//     resets the skip cooldown); a skip/marker-relevant change must ---
+// --- content: only skip/marker-relevant changes need onSettingsChanged ---
 {
   const self2 = { __SBSKIP__: {} };
   let captured = null;
@@ -194,7 +193,7 @@ delete localStore["languageHint"];
   ok(fired === 3, "content: showTimelineMarkers change reapplies");
 
   // showSkipNotice is read live at skip time, NOT via affectsContent — a change to
-  // it must update the cache but NOT reapply (which would reset the skip cooldown).
+  // it must update the cache without re-filtering or redrawing the markers.
   // Turning it OFF while a notice is on screen hides that notice via a direct
   // skipNotice.clear() (no reapply); turning it ON clears nothing.
   let noticeCleared = 0;

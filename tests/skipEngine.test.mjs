@@ -8,6 +8,19 @@ import { readFileSync } from "node:fs";
 let fails = 0;
 const ok = (c, msg) => { if (!c) { console.log("[FAIL]", msg); fails++; } else console.log("[PASS]", msg); };
 
+function makeVideo() {
+  const listeners = new Set();
+  return {
+    currentTime: 0,
+    duration: 100,
+    isConnected: true,
+    addEventListener(type, fn) { if (type === "timeupdate") listeners.add(fn); },
+    removeEventListener(type, fn) { if (type === "timeupdate") listeners.delete(fn); },
+    fire() { for (const fn of listeners) fn({ target: this }); },
+    get listenerCount() { return listeners.size; }
+  };
+}
+
 // Build an engine harness with spy collaborators and a fake <video>.
 function makeEngine({ showSkipNotice = true } = {}) {
   const self = { __SBSKIP__: {} };
@@ -25,20 +38,17 @@ function makeEngine({ showSkipNotice = true } = {}) {
   let showCalls = 0;
   NS.skipNotice = { show: (opts) => { showCalls++; shown = opts; }, clear: () => {} };
 
-  // No ad overlay in the fake page.
-  const doc = { querySelector: () => null };
+  const doc = {
+    queries: 0,
+    ad: null,
+    querySelector() { this.queries++; return this.ad; }
+  };
 
   new Function("self", "document", readFileSync(new URL("../content/skipEngine.js", import.meta.url), "utf8"))(self, doc);
 
-  const handlers = {};
-  const video = {
-    currentTime: 0,
-    duration: 100,
-    isConnected: true,
-    addEventListener: (type, fn) => { handlers[type] = fn; }
-  };
-  const fire = () => handlers.timeupdate && handlers.timeupdate({ target: video });
-  return { NS, video, fire, get shown() { return shown; }, get showCalls() { return showCalls; }, recorded, unrecorded };
+  const video = makeVideo();
+  return { NS, video, doc, fire: () => video.fire(), get shown() { return shown; },
+    get showCalls() { return showCalls; }, recorded, unrecorded };
 }
 
 // A 64-second sponsor segment (10..74): the engine must forward length 64.
@@ -77,6 +87,105 @@ const raw = [{ start: 10, end: 74, category: "sponsor" }];
   ok(eng.video.currentTime === 74, "notice off: still skips");
   ok(eng.recorded.length === 1 && eng.recorded[0] === 64, "notice off: still records the length");
   ok(eng.showCalls === 0, "notice off: no notice shown");
+}
+
+// 4. A previous player must never act on the next video's segments or cooldown.
+{
+  const { NS, video: old, recorded } = makeEngine();
+  const player = makeVideo();
+  NS.skipEngine.apply(old, []);
+  NS.skipEngine.clear();
+  ok(old.listenerCount === 0, "clear detaches the old listener");
+  NS.skipEngine.apply(player, raw);
+  NS.skipEngine.apply(player, raw);
+  ok(player.listenerCount === 1, "same player has a single timeupdate listener");
+  old.currentTime = player.currentTime = 20;
+  old.fire();
+  ok(old.currentTime === 20 && !recorded.length, "stale player cannot skip or record");
+  player.fire();
+  ok(player.currentTime === 74 && recorded.length === 1, "current player still skips");
+  NS.skipEngine.apply(old, []);
+  ok(player.listenerCount === 0, "replacement detaches the previous player without clear");
+  NS.skipEngine.apply(null, raw);
+  ok(old.listenerCount === 0, "missing player leaves no listener");
+}
+
+// 5. Defer the full-page ad check until the seek would actually happen.
+{
+  const { NS, video, fire, doc, recorded } = makeEngine();
+  NS.skipEngine.apply(video, []);
+  for (let i = 0; i < 1000; i++) fire();
+  ok(doc.queries === 0, "1000 empty timeupdates perform zero DOM queries");
+  NS.skipEngine.apply(video, raw);
+  for (let i = 0; i < 1000; i++) fire();
+  ok(doc.queries === 0, "1000 timeupdates outside a segment perform zero DOM queries");
+  video.currentTime = 20;
+  video.isConnected = false;
+  fire();
+  ok(!recorded.length && video.currentTime === 20, "detached player does not seek");
+  video.isConnected = true;
+  doc.ad = {};
+  fire();
+  ok(!recorded.length && video.currentTime === 20, "ad blocks seek without consuming the segment");
+  doc.ad = null;
+  fire();
+  ok(video.currentTime === 74 && recorded.length === 1, "content resumes after the ad");
+  video.currentTime = 20;
+  const before = doc.queries;
+  fire();
+  ok(doc.queries === before && video.currentTime === 20, "scrubbed-back segment skips the DOM check");
+}
+
+// 6. An Undo survives same-video updates. Navigation resets it even on a reused player.
+{
+  const eng = makeEngine();
+  const { NS, video, fire, unrecorded, recorded } = eng;
+  NS.skipEngine.apply(video, raw);
+  video.currentTime = 20;
+  fire();
+  const undo = eng.shown.onUndo;
+  undo();
+  NS.skipEngine.reapply();
+  fire();
+  ok(video.currentTime === 10 && recorded.length === 1, "settings do not cancel Undo");
+  NS.skipEngine.apply(video, raw.map((s) => ({ ...s })));
+  fire();
+  ok(video.currentTime === 10 && recorded.length === 1, "same-video refresh preserves Undo");
+  NS.skipEngine.clear();
+  NS.skipEngine.apply(video, raw);
+  video.currentTime = 20;
+  undo();
+  ok(video.currentTime === 20 && unrecorded.length === 1, "old Undo cannot affect a reused player");
+  fire();
+  ok(video.currentTime === 74 && recorded.length === 2, "navigation resets cooldown even for identical times");
+}
+
+// 7. An Undo cannot seek into an ad or a player that is no longer active.
+{
+  const eng = makeEngine();
+  const { NS, video, fire, doc, unrecorded } = eng;
+  NS.skipEngine.apply(video, raw);
+  video.currentTime = 20;
+  fire();
+  doc.ad = {};
+  eng.shown.onUndo();
+  ok(video.currentTime === 74 && !unrecorded.length, "Undo ignores an ad");
+  doc.ad = null;
+  NS.skipEngine.apply(makeVideo(), raw);
+  eng.shown.onUndo();
+  ok(video.currentTime === 74 && !unrecorded.length, "Undo ignores a replaced player");
+}
+
+// 8. A single timeupdate never seeks backwards through overlapping or end segments.
+{
+  const { NS, video, fire, recorded } = makeEngine();
+  NS.skipEngine.apply(video, [...raw, { start: 15, end: 30, category: "sponsor" },
+    { start: 73, end: 100, category: "sponsor" }]);
+  video.currentTime = 20;
+  fire();
+  ok(video.currentTime === 74 && recorded.length === 1, "only one seek per timeupdate");
+  fire();
+  ok(video.currentTime === 99.95 && recorded.length === 2, "end sponsor leaves room for natural end");
 }
 
 console.log(fails ? "FAILED" : "OK");

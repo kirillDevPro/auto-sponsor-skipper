@@ -3,12 +3,11 @@
  * listener to the <video> and seeks past any enabled skip segment.
  *
  * Design notes:
- * - One listener per video element (WeakSet guard) so it never double-binds or
- *   leaks; the active segment list is module state swapped per video, so a
- *   reused YouTube <video> element keeps working across SPA navigations.
+ * - Only the current player owns the timeupdate listener. A replaced player
+ *   cannot act on the next video's segments, even if it is still playing.
  * - Never skips while an ad is playing (ad currentTime is unrelated).
- * - A per-segment "already skipped" set prevents oscillation and lets a user
- *   who manually scrubs back into a segment actually watch it.
+ * - Skip history belongs to one watch navigation. Re-rendering markers or
+ *   refreshing the same video must not undo the user's choice to watch a segment.
  * - After performing one seek we stop scanning and re-evaluate on the next
  *   timeupdate from the new position, so overlapping segments can't seek
  *   backward using a now-stale currentTime.
@@ -23,7 +22,7 @@
   const NS = self.__SBSKIP__;
   const EPS = 0.15; // seconds of tolerance around a boundary
 
-  const boundVideos = new WeakSet();
+  let currentVideo = null;
   let activeSegments = [];
   let recentlySkipped = new Set();
   let currentRaw = [];
@@ -50,6 +49,14 @@
     return NS.segmentFilter.filterActive(currentRaw, NS.settings.get(), currentWhitelisted);
   }
 
+  /** Move the one timeupdate listener to the active player, or detach it. */
+  function bindVideo(video) {
+    if (video === currentVideo) return;
+    if (currentVideo) currentVideo.removeEventListener("timeupdate", onTimeUpdate);
+    currentVideo = video;
+    if (video) video.addEventListener("timeupdate", onTimeUpdate);
+  }
+
   /**
    * Seek past the first matching active segment for the timeupdate's video.
    * @param {Event} e - video timeupdate event.
@@ -58,42 +65,37 @@
    */
   function onTimeUpdate(e) {
     const video = e.target;
-    if (adPlaying() || activeSegments.length === 0) return;
+    if (!activeSegments.length || video !== currentVideo || !video.isConnected) return;
     const t = video.currentTime;
-    const dur = Number.isFinite(video.duration) ? video.duration : Infinity;
 
     for (const seg of activeSegments) {
-      if (t >= seg.start - EPS && t < seg.end - EPS) {
-        const key = seg.start + "-" + seg.end;
-        if (recentlySkipped.has(key)) continue;
-        const target = Math.min(seg.end, dur - 0.05);
-        if (target > t) {
-          const len = seg.end - seg.start;
-          video.currentTime = target;
-          recentlySkipped.add(key);
-          NS.skipCounter.record(len);
-          NS.log("skipped", seg.category, seg.start.toFixed(1), "->", seg.end.toFixed(1));
-          if (NS.settings.get().showSkipNotice) {
-            // The engine OWNS the undo action (skipNotice is view-only): re-mark the
-            // segment so seeking back can't immediately re-skip — recentlySkipped may
-            // have been reset by an apply()/reapply() while the notice was still up —
-            // seek to the segment start, and reverse the cosmetic stat. Guard a
-            // <video> YouTube may have detached/replaced before the click. key/seg/len
-            // are per-iteration bindings, so the closure captures this skip's values.
-            NS.skipNotice.show({
-              category: seg.category,
-              length: len,
-              onUndo() {
-                if (!video || !video.isConnected) return;
-                recentlySkipped.add(key);
-                video.currentTime = seg.start;
-                NS.skipCounter.unrecord(len);
-              }
-            });
+      if (!(t >= seg.start - EPS && t < seg.end - EPS)) continue;
+      const key = seg.start + "-" + seg.end;
+      if (recentlySkipped.has(key)) continue;
+      const dur = Number.isFinite(video.duration) ? video.duration : Infinity;
+      const target = Math.min(seg.end, dur - 0.05);
+      // Scanning the page for ad UI costs much more than checking timestamps.
+      if (target <= t || adPlaying()) return;
+
+      const len = seg.end - seg.start;
+      video.currentTime = target;
+      recentlySkipped.add(key);
+      NS.skipCounter.record(len);
+      NS.log("skipped", seg.category, seg.start.toFixed(1), "->", seg.end.toFixed(1));
+      if (NS.settings.get().showSkipNotice) {
+        // clear() replaces the set on navigation, even if the player is reused.
+        const history = recentlySkipped;
+        NS.skipNotice.show({
+          category: seg.category,
+          length: len,
+          onUndo() {
+            if (history !== recentlySkipped || video !== currentVideo || !video.isConnected || adPlaying()) return;
+            video.currentTime = seg.start;
+            NS.skipCounter.unrecord(len);
           }
-          break; // re-evaluate from the new position on the next timeupdate
-        }
+        });
       }
+      break; // re-evaluate from the new position on the next timeupdate
     }
   }
 
@@ -104,35 +106,31 @@
      * @param {object[]} rawSegments - normalized {start,end,category}[]
      * @param {{whitelisted?: boolean}} [opts]
      * @returns {void}
-     * @sideEffects Resets active skip state and may bind a video timeupdate listener.
+     * @sideEffects Updates active segments and moves the listener if the player changed.
      */
     apply(video, rawSegments, opts = {}) {
       currentRaw = rawSegments || [];
       currentWhitelisted = !!opts.whitelisted;
-      recentlySkipped = new Set();
       activeSegments = computeActive();
-      if (video && !boundVideos.has(video)) {
-        boundVideos.add(video);
-        video.addEventListener("timeupdate", onTimeUpdate);
-      }
+      bindVideo(video);
     },
 
     /**
      * Recompute the active list after a live content-relevant settings change.
      * @returns {void}
-     * @sideEffects Resets the per-segment skip cooldown.
+     * @sideEffects Updates the active list without discarding skip history.
      */
     reapply() {
-      recentlySkipped = new Set();
       activeSegments = computeActive();
     },
 
     /**
-     * Drop all segments (e.g. when the tab leaves a watch page).
+     * Start a new watch navigation or leave the watch page.
      * @returns {void}
      * @sideEffects Resets active skip state.
      */
     clear() {
+      bindVideo(null);
       currentRaw = [];
       currentWhitelisted = false;
       recentlySkipped = new Set();

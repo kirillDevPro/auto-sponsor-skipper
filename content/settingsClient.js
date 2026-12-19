@@ -96,9 +96,8 @@
   /**
    * True if a field that changes skipping or marker rendering changed.
    * `language` and `showSkipNotice` are read live by their UI paths, so toggling
-   * either must not trigger a reapply that resets the skip cooldown and could
-   * re-skip a segment the user scrubbed back into. Compares against the
-   * existing cached settings, not the change record.
+   * either needs no new segment filtering or marker redraw. Compares against
+   * the existing cached settings, not the change record.
    * @param {object|null} prev - previous cached settings.
    * @param {object} next - newly merged settings.
    * @returns {boolean} true when skip logic or marker rendering should reapply.
@@ -132,7 +131,7 @@
         NS.onSettingsChanged(cache);
       }
       // showSkipNotice is intentionally NOT in affectsContent (toggling it must not
-      // reset the skip cooldown — it's read live at skip time). But turning it OFF
+      // redraw the markers — it's read live at skip time). But turning it OFF
       // should hide a notice that's currently on screen; do that without a reapply.
       // (Guarded because this early-loaded module can fire before skipNotice.js in
       // the rare change-during-injection window.)
