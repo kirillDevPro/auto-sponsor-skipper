@@ -39,13 +39,12 @@
 
   // Cleanup callbacks, split so removeOverlay() can drop just the overlay's
   // listeners/observer while a pending duration/bar wait survives.
-  let overlayDisposers = [];
-  let waitDisposers = [];
-
-  let durationWaitAttached = false;
-  let barWaitAttached = false;
+  const overlayDisposers = [];
+  let stopDurationWatch = null;
+  let drawnDuration = null;
+  let stopBarWait = null;
   let reinjectTimer = null;
-  let rafPending = false;
+  let tipFrame = null;
   let lastClientX = 0;
 
   // ---- pure marker computation (headlessly testable) -------------------------
@@ -91,10 +90,12 @@
   // ---- DOM helpers -----------------------------------------------------------
   /** Locate YouTube's progress bar, most-specific first. Fail-open (may be null). */
   function findBar() {
+    const root = document.getElementById("movie_player") || document.getElementById("player");
+    if (!root) return null;
     return (
-      document.querySelector(".ytp-progress-bar") ||
-      document.querySelector(".ytp-progress-bar-container") ||
-      document.querySelector(".ytp-progress-list")
+      root.querySelector(".ytp-progress-bar") ||
+      root.querySelector(".ytp-progress-bar-container") ||
+      root.querySelector(".ytp-progress-list")
     );
   }
 
@@ -112,7 +113,6 @@
   }
 
   function addOverlayDisposer(fn) { overlayDisposers.push(fn); }
-  function addWaitDisposer(fn) { waitDisposers.push(fn); }
   function runDisposers(list) {
     for (const d of list) { try { d(); } catch (e) { /* fail-open */ } }
     list.length = 0;
@@ -120,7 +120,9 @@
 
   /** Remove the overlay + tooltip + their listeners/observer; keep pending waits. */
   function removeOverlay() {
+    hideTip();
     runDisposers(overlayDisposers);
+    drawnDuration = null;
     barEl = null;
     if (layerEl && layerEl.parentNode) layerEl.parentNode.removeChild(layerEl);
     layerEl = null;
@@ -132,24 +134,32 @@
   /** Full cleanup: overlay + all pending waits + timers. Keeps state fields. */
   function teardown() {
     removeOverlay();
-    runDisposers(waitDisposers);
-    durationWaitAttached = false;
-    barWaitAttached = false;
+    stopDurationWatch?.();
+    stopBarWait?.();
     if (reinjectTimer) { clearTimeout(reinjectTimer); reinjectTimer = null; }
-    rafPending = false;
   }
 
   // ---- draw pipeline ---------------------------------------------------------
   function draw(gen) {
     if (gen !== generation) return;
     if (!videoEl) { removeOverlay(); return; }
-    const markers = computeMarkers(
-      currentRaw, NS.settings.get(), currentWhitelisted, usableDuration()
-    );
-    if (markers === null) { waitForDuration(gen); return; } // segments exist, dur pending
-    if (markers.length === 0) { removeOverlay(); return; } // nothing to draw
+    const duration = usableDuration();
+    if (barEl && drawnDuration === duration && layerEl?.parentNode === barEl && findBar() === barEl) {
+      if (tipEl?.parentNode !== barEl) {
+        hideTip();
+        bindBar(barEl, gen);
+      }
+      return;
+    }
+    const markers = computeMarkers(currentRaw, NS.settings.get(), currentWhitelisted, duration);
+    if (markers?.length === 0) { removeOverlay(); return; }
+    watchDuration(gen);
     const bar = findBar();
-    if (!bar) { waitForBar(gen); return; } // controls not mounted yet
+    if (!bar) { removeOverlay(); waitForBar(gen); return; }
+    stopBarWait?.();
+    if (!markers) { removeOverlay(); return; }
+    hideTip();
+    drawnDuration = duration;
     currentMarkers = markers;
     paint(bar, markers, gen);
   }
@@ -176,16 +186,15 @@
 
   /** Attach the tooltip listeners + the re-inject observer, once per bar. */
   function bindBar(bar, gen) {
-    if (barEl === bar) return; // already bound to this exact bar (barEl tracks it)
-    runDisposers(overlayDisposers); // rebind cleanly if the bar element changed
-    barEl = bar;
-
     if (!tipEl) {
       tipEl = document.createElement("div");
       tipEl.className = "sbskip-tip";
       tipEl.style.display = "none";
     }
     if (tipEl.parentNode !== bar) bar.appendChild(tipEl);
+    if (barEl === bar) return;
+    runDisposers(overlayDisposers);
+    barEl = bar;
 
     const move = (e) => onBarMove(e);
     const leave = () => hideTip();
@@ -205,38 +214,35 @@
     // next navigation/settings redraw, and skipping is unaffected.
     const parent = bar.parentNode;
     const grandparent = parent ? parent.parentNode : null;
+    const obs = new MutationObserver(() => scheduleReinject(gen));
     for (const root of [bar, parent, grandparent]) {
-      if (!root) continue;
-      const obs = new MutationObserver(() => scheduleReinject(gen));
-      obs.observe(root, { childList: true });
-      addOverlayDisposer(() => obs.disconnect());
+      if (root) obs.observe(root, { childList: true });
     }
+    addOverlayDisposer(() => obs.disconnect());
   }
 
-  /** Debounced: rebuild the overlay only when our layer has actually detached. */
+  /** Debounce control mutations. draw() leaves an intact overlay untouched. */
   function scheduleReinject(gen) {
     if (gen !== generation || reinjectTimer) return;
     reinjectTimer = setTimeout(() => {
       reinjectTimer = null;
       if (gen !== generation) return;
-      const bar = findBar();
-      if (bar && layerEl && bar.contains(layerEl)) return; // still attached — nothing to do
       draw(gen);
     }, 200);
   }
 
-  /** Redraw once the <video> exposes a usable duration. Attaches once per gen. */
-  function waitForDuration(gen) {
-    if (durationWaitAttached || !videoEl) return;
-    durationWaitAttached = true;
+  /** A known duration can change too (ads, reused player, metadata corrections). */
+  function watchDuration(gen) {
+    if (stopDurationWatch || !videoEl) return;
     const v = videoEl;
     const rerun = () => { if (gen === generation) draw(gen); };
     v.addEventListener("loadedmetadata", rerun);
     v.addEventListener("durationchange", rerun);
-    addWaitDisposer(() => {
+    stopDurationWatch = () => {
       v.removeEventListener("loadedmetadata", rerun);
       v.removeEventListener("durationchange", rerun);
-    });
+      stopDurationWatch = null;
+    };
   }
 
   /** Redraw once the progress bar mounts, giving up after a bounded wait so a
@@ -244,16 +250,15 @@
    *  markers stay absent, skipping is unaffected). Only one bar wait is active
    *  at a time; a later draw may start a fresh bounded wait after timeout. */
   function waitForBar(gen) {
-    if (barWaitAttached) return;
-    barWaitAttached = true;
-    const root = document.querySelector("#movie_player") || document.body || document.documentElement;
+    if (stopBarWait) return;
+    const root = document.getElementById("movie_player") || document.body || document.documentElement;
     let done = false;
     const finish = () => {
       if (done) return;
       done = true;
       obs.disconnect();
       clearTimeout(timer);
-      barWaitAttached = false;
+      stopBarWait = null;
     };
     const obs = new MutationObserver(() => {
       if (gen !== generation) { finish(); return; }
@@ -261,16 +266,15 @@
     });
     obs.observe(root, { childList: true, subtree: true });
     const timer = setTimeout(finish, 15000); // give up — bar never appeared
-    addWaitDisposer(finish);
+    stopBarWait = finish;
   }
 
   // ---- tooltip ---------------------------------------------------------------
   function onBarMove(e) {
     lastClientX = e.clientX;
-    if (rafPending) return;
-    rafPending = true;
-    requestAnimationFrame(() => {
-      rafPending = false;
+    if (tipFrame !== null) return;
+    tipFrame = requestAnimationFrame(() => {
+      tipFrame = null;
       updateTip(lastClientX);
     });
   }
@@ -286,7 +290,7 @@
     const rect = barEl.getBoundingClientRect();
     if (rect.width <= 0) { hideTip(); return; }
     const pct = ((clientX - rect.left) / rect.width) * 100;
-    const t = NS.timelineGeometry.percentToTime(pct, usableDuration());
+    const t = NS.timelineGeometry.percentToTime(pct, drawnDuration);
     let seg = null;
     if (t !== null) {
       // First covering segment in skip-engine order, so the tooltip names the
@@ -303,7 +307,11 @@
     tipEl.style.display = "block";
   }
 
-  function hideTip() { if (tipEl) tipEl.style.display = "none"; }
+  function hideTip() {
+    if (tipFrame !== null) cancelAnimationFrame(tipFrame);
+    tipFrame = null;
+    if (tipEl) tipEl.style.display = "none";
+  }
 
   // ---- public surface --------------------------------------------------------
   NS.timelineMarkers = {

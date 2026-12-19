@@ -1,0 +1,146 @@
+// Headless player lifecycle tests for marker geometry, observers and tooltips.
+// Run: node tests/timelineDom.test.mjs
+import { readFileSync } from "node:fs";
+
+let fails = 0;
+const ok = (condition, name) => {
+  if (!condition) fails++;
+  console.log(condition ? "[PASS]" : "[FAIL]", name);
+};
+const self = {};
+const source = (name) => readFileSync(new URL("../content/" + name + ".js", import.meta.url), "utf8");
+for (const name of ["config", "segmentFilter", "timelineGeometry"]) new Function("self", source(name))(self);
+const ns = self.__SBSKIP__;
+ns.settings = { get: () => ns.DEFAULTS };
+ns.i18n = { catName: () => "Sponsor" };
+const frames = new Map(), timers = new Map(), observers = new Set();
+let sequence = 0;
+const schedule = (map) => (fn) => { map.set(++sequence, fn); return sequence; };
+function run(map) {
+  const pending = [...map.values()];
+  map.clear();
+  for (const fn of pending) fn();
+}
+class Observer {
+  constructor(fn) { this.notify = fn; }
+  observe() { observers.add(this); }
+  disconnect() { observers.delete(this); }
+}
+function mutate() {
+  for (const observer of [...observers]) observer.notify();
+  run(timers);
+}
+class Element extends EventTarget {
+  children = [];
+  style = {};
+  appendChild(el) {
+    el.parentNode?.removeChild(el);
+    this.children.push(el);
+    el.parentNode = this;
+  }
+  removeChild(el) {
+    this.children.splice(this.children.indexOf(el), 1);
+    el.parentNode = null;
+  }
+  querySelector() { return null; }
+  getAttribute() { return null; }
+  contains(el) { return this.children.includes(el); }
+  getBoundingClientRect() { return { left: 0, width: 100 }; }
+  move(x) { this.dispatchEvent(Object.assign(new Event("mousemove"), { clientX: x })); }
+  child(name) { return this.children.find((el) => el.className === name); }
+}
+const player = new Element(), video = new Element();
+player.appendChild(video);
+let bar = new Element();
+player.appendChild(bar);
+player.querySelector = (selector) => selector === ".ytp-progress-bar" ? bar : null;
+const document = {
+  createElement: () => new Element(),
+  getElementById: (id) => id === "movie_player" ? player : null,
+  querySelector: (selector) => selector === "#movie_player" ? player : player.querySelector(selector)
+};
+new Function("self", "document", "MutationObserver", "setTimeout", "clearTimeout",
+  "requestAnimationFrame", "cancelAnimationFrame", source("timelineMarkers"))(
+  self, document, Observer, schedule(timers), (id) => timers.delete(id),
+  schedule(frames), (id) => frames.delete(id)
+);
+const layer = () => bar.child("sbskip-marker-layer");
+const tip = () => bar.child("sbskip-tip");
+const raw = [{ start: 10, end: 30, category: "sponsor" }];
+video.duration = 100;
+ns.timelineMarkers.render(video, raw);
+ok(layer()?.children[0].style.left === "10%", "initial marker uses the available duration");
+video.duration = 200;
+video.dispatchEvent(new Event("durationchange"));
+ok(layer()?.children[0].style.left === "5%" && layer().children[0].style.width === "10%",
+   "marker follows a changed duration even when the first one was valid");
+const stable = layer();
+video.dispatchEvent(new Event("loadedmetadata"));
+ok(stable === layer(), "unchanged metadata does not rebuild the overlay");
+bar.move(7);
+bar.move(12);
+ok(frames.size === 1, "pointer updates share one animation frame");
+bar.dispatchEvent(new Event("mouseleave"));
+run(frames);
+ok(tip()?.style.display === "none", "queued pointer movement cannot resurrect a tooltip after leave");
+bar.move(10);
+run(frames);
+ok(tip()?.style.display === "block" && tip().textContent.includes("Sponsor"), "tooltip and geometry agree");
+for (const child of [...bar.children]) bar.removeChild(child);
+mutate();
+ok(layer() && tip() && tip().style.display === "none", "same-bar rebuild restores both layer and hidden tooltip");
+const retainedLayer = layer();
+if (tip()) bar.removeChild(tip());
+mutate();
+ok(!!tip() && layer() === retainedLayer, "restore a separately removed tooltip without rebuilding the layer");
+bar.move(10);
+const oldBar = bar;
+player.removeChild(bar);
+bar = new Element();
+player.appendChild(bar);
+mutate();
+run(frames);
+ok(layer() && tip()?.style.display === "none", "old frame cannot appear on the replacement bar");
+oldBar.move(10);
+ok(frames.size === 0, "old bar no longer handles mouse events");
+bar.move(10);
+ns.timelineMarkers.clear();
+ok(!frames.size && !timers.size && !observers.size && !layer() && !tip(), "clear releases frames, timers, observers and DOM");
+video.dispatchEvent(new Event("durationchange"));
+ok(!layer(), "no stale draw after clear");
+video.duration = NaN;
+ns.timelineMarkers.render(video, raw);
+ok(!layer(), "unknown duration waits for metadata");
+video.duration = 100;
+video.dispatchEvent(new Event("loadedmetadata"));
+ok(layer()?.children[0].style.left === "10%", "metadata completes a pending draw");
+ns.timelineMarkers.clear();
+bar = null;
+ns.timelineMarkers.render(video, raw);
+ok(timers.size === 1 && observers.size === 1, "one bounded wait for absent player controls");
+bar = new Element();
+player.appendChild(bar);
+mutate();
+ok(layer() && tip() && observers.size === 1 && !timers.size, "bar arrival replaces its wait with one overlay observer");
+player.removeChild(bar);
+bar = null;
+mutate();
+ok(observers.size === 1 && timers.size === 1, "detaching controls returns to one bounded wait");
+ns.timelineMarkers.clear();
+ok(!timers.size && !observers.size, "navigation cancels the control wait");
+
+// The bar can supply the duration before video metadata has loaded.
+video.duration = NaN;
+ns.timelineMarkers.render(video, raw);
+bar = new Element();
+bar.getAttribute = () => "100";
+player.appendChild(bar);
+mutate();
+ok(layer()?.children[0].style.left === "10%", "late bar duration is usable before metadata");
+video.duration = 200;
+video.dispatchEvent(new Event("durationchange"));
+ok(layer()?.children[0].style.left === "5%", "video duration supersedes the earlier bar duration");
+ns.timelineMarkers.clear();
+
+console.log(fails ? "FAILED" : "OK");
+process.exit(fails ? 1 : 0);
