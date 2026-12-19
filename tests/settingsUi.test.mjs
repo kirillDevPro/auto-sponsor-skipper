@@ -28,7 +28,11 @@ function harness() {
       dispatch(type) { return events[type]?.({ target: this }); },
       setCustomValidity(message) { this.validationMessage = message; },
       reportValidity() {},
-      append() {}
+      children: [],
+      set textContent(value) { this.text = value; this.children = []; },
+      get textContent() { return this.text; },
+      setAttribute(key, value) { this[key] = value; },
+      append(...children) { this.children.push(...children); }
     };
   }
   globalThis.document = {
@@ -192,6 +196,30 @@ for (const page of ["options", "popup"]) {
   await min.dispatch("change");
   min.dispatch("blur");
   ok(min.value === "8", "a completed write is visible before a delayed onChanged");
+}
+
+// The list rebuilds all of its buttons after every successful edit.
+{
+  const h = harness();
+  let channels = ["@alpha", "@beta"];
+  let reject = true;
+  chrome.storage.local.get = async (key) => key === "channelWhitelist" ? { channelWhitelist: channels } : {};
+  chrome.storage.local.set = async (obj) => {
+    if (reject) { reject = false; throw new Error("quota"); }
+    channels = obj.channelWhitelist;
+    h.publish({ channelWhitelist: { newValue: channels } }, "local");
+  };
+  await import("../settings/settings.js?remove");
+  await tick();
+  await h.unlock();
+  const remove = (i) => h.nodes["wl-list"].children[i].children[1].dispatch("click");
+  await remove(0);
+  await remove(1);
+  ok(channels.join() === "@alpha" && !h.nodes["save-error"].hidden,
+     "removing a different channel keeps the first error visible");
+  await remove(0);
+  ok(!channels.length && h.nodes["save-error"].hidden,
+     "retry on a rebuilt remove button clears the channel's error");
 }
 
 // Startup must observe changes even while an unrelated read is pending.

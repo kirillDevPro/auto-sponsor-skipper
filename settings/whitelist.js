@@ -102,7 +102,7 @@ export function initWhitelist(lang) {
       btn.textContent = t(lang, "settings_remove");
       btn.setAttribute("aria-label", btn.textContent + " " + ch);
       btn.addEventListener("click", () =>
-        saveChange(btn, () => updateWhitelist((items) => items.filter((item) => item !== ch)))
+        saveChange(ch, () => updateWhitelist((items) => items.filter((item) => item !== ch)))
       );
       li.append(span, btn);
       listEl.append(li);
