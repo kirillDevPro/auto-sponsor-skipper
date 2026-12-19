@@ -14,16 +14,17 @@ import { saveChange } from "./saveFeedback.js";
  * @param {HTMLElement} container
  * @param {string} language
  * @param {Record<string, HTMLInputElement>} toggles - settings field to control.
- * @param {() => void} [onSaved]
  * @returns {(settings: object) => void}
  */
-export function initCheckboxes(container, language, toggles, onSaved) {
+export function initCheckboxes(container, language, toggles) {
   const controls = [];
   function bind(input, key, category = false) {
     const owner = (settings) => category ? settings.categories : settings;
     let pending = 0;
+    let revision = 0;
     let confirmed;
     controls.push((settings) => {
+      revision++;
       confirmed = owner(settings)[key] === true;
       if (!pending) input.checked = confirmed;
     });
@@ -31,13 +32,14 @@ export function initCheckboxes(container, language, toggles, onSaved) {
       // Another page can write and repaint this input before we get the lock.
       const checked = input.checked;
       pending++;
+      let atWrite;
       const saved = await saveChange(() => updateSettings((settings) => {
+        atWrite = revision;
         owner(settings)[key] = checked;
       }));
-      if (saved) {
-        confirmed = checked;
-        onSaved?.();
-      }
+      // onChanged can precede the write acknowledgement, including a newer
+      // value sent by another page. Only fill the gap if no event arrived.
+      if (saved && revision === atWrite) confirmed = checked;
       if (--pending === 0) input.checked = confirmed;
     });
   }

@@ -15,8 +15,14 @@ function harness() {
   const nodes = {}, listeners = new Set();
   function element() {
     const events = {};
+    const classes = new Set();
     return {
-      style: {}, dataset: {}, classList: { toggle() {}, add() {}, remove() {} },
+      style: {}, dataset: {}, classList: {
+        add(key) { classes.add(key); },
+        remove(key) { classes.delete(key); },
+        toggle(key, on) { if (on) classes.add(key); else classes.delete(key); },
+        contains(key) { return classes.has(key); }
+      },
       set id(value) { this.name = value; nodes[value] = this; }, get id() { return this.name; },
       addEventListener(type, fn) { events[type] = fn; },
       dispatch(type) { return events[type]?.({ target: this }); },
@@ -132,6 +138,44 @@ for (const page of ["options", "popup"]) {
     ok(min.value === "25" && picker.value === "pl", "failed length and language writes restore confirmed values");
     ok(wl.value === "@owner", "failed channel add preserves the input for retry");
   }
+}
+
+// The write can resolve after Chrome already delivered a newer settings event.
+{
+  const h = harness();
+  await import("../settings/settings.js?confirmation");
+  await tick();
+  await h.unlock();
+  const { enabled, "min-length": min } = h.nodes;
+  const write = h.sync.set;
+  h.sync.set = async (result) => {
+    await write(result);
+    await write({ settings: { ...result.settings, enabled: true, minSegmentLength: 25 } });
+  };
+  enabled.checked = false;
+  await enabled.dispatch("change");
+  ok(enabled.checked && h.stored.settings.enabled, "late checkbox completion respects the latest sync event");
+  min.value = "7";
+  const pending = min.dispatch("change");
+  min.dispatch("blur");
+  await pending;
+  ok(min.value === "25" && h.stored.settings.minSegmentLength === 25,
+     "late number completion respects an external update after blur");
+  h.sync.set = async () => { throw new Error("quota"); };
+  enabled.checked = false;
+  await enabled.dispatch("change");
+  ok(!h.nodes["general-saved"].classList.contains("show") && !h.nodes["save-error"].hidden,
+     "failure removes the previous success indicator");
+  h.sync.set = write;
+  enabled.checked = false;
+  await enabled.dispatch("change");
+  ok(h.nodes["general-saved"].classList.contains("show") && h.nodes["save-error"].hidden,
+     "successful retry dismisses the storage alert");
+  h.sync.set = async (result) => { h.stored.settings = result.settings; };
+  min.value = "8";
+  await min.dispatch("change");
+  min.dispatch("blur");
+  ok(min.value === "8", "a completed write is visible before a delayed onChanged");
 }
 
 // Startup must observe changes even while an unrelated read is pending.

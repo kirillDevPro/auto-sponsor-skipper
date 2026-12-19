@@ -11,14 +11,24 @@ let dismissTimer;
  */
 export async function saveChange(write) {
   const alert = document.getElementById("save-error");
+  const saved = document.getElementById("general-saved");
+  let success = false;
   try {
     await write();
-    return true;
+    success = true;
   } catch (error) {
     console.warn("[AutoSponsorSkipper] change not saved", error);
-    alert.hidden = false;
-    clearTimeout(dismissTimer);
-    dismissTimer = setTimeout(() => { alert.hidden = true; }, 5000);
-    return false;
   }
+
+  // Show one result at a time, even for an immediate retry after failure.
+  clearTimeout(dismissTimer);
+  alert.hidden = success;
+  saved?.classList.toggle("show", success);
+  if (!success || saved) {
+    dismissTimer = setTimeout(() => {
+      alert.hidden = true;
+      saved?.classList.remove("show");
+    }, success ? 1200 : 5000);
+  }
+  return success;
 }
