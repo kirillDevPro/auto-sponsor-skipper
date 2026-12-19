@@ -70,8 +70,10 @@ ok(mixed?.status === "found" && mixed.segments.length === 1 && mixed.segments[0]
    "invalid rows are isolated, only a valid skip at zero survives");
 
 for (const malformed of [
-  {}, [null], [{ videoID: "5GKIUKsrnKo", segments: null }],
+  {}, [null], [{ videoID: " " }], [{ videoID: "5GKIUKsrnKo", segments: null }],
   [{ videoID: "5GKIUKsrnKo", segments: [null] }],
+  [{ videoID: "5GKIUKsrnKo", segments: [{ category: "sponsor", actionType: null, segment: [0, 3] }] }],
+  [{ videoID: "5GKIUKsrnKo", segments: [{ category: "", segment: [0, 3] }] }],
   [{ videoID: "5GKIUKsrnKo", segments: [{ category: "sponsor", segment: [5, 0] }] }]
 ]) {
   let failed = false;

@@ -26,6 +26,11 @@ import { sha256HexPrefix } from "./hash.js";
  * @typedef {{ status: "found"|"empty", segments: Segment[] }} SegmentResult
  */
 
+/** A missing or blank field cannot identify a video, category or action. */
+function hasText(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
 /**
  * Fetch skip segments for one video from SponsorBlock.
  * @param {string} videoId - the 11-char YouTube videoID.
@@ -61,7 +66,7 @@ export async function fetchSegments(videoId, fetchImpl = fetch) {
   if (!Array.isArray(videos)) throw new Error("Invalid SponsorBlock response");
   const mine = videos.find((v) => v?.videoID === videoId);
   if (!mine) {
-    if (videos.length && !videos.some((v) => typeof v?.videoID === "string" && v.videoID)) {
+    if (videos.length && !videos.some((v) => hasText(v?.videoID))) {
       throw new Error("Missing SponsorBlock video IDs");
     }
     return { status: "empty", segments: [] };
@@ -71,10 +76,15 @@ export async function fetchSegments(videoId, fetchImpl = fetch) {
   const segments = [];
   let malformed = false;
   for (const row of mine.segments) {
+    // Older responses omit actionType when the query already specifies it.
+    const action = row?.actionType === undefined ? ACTION_TYPE : row.actionType;
+    if (!hasText(row?.category) || !hasText(action)) {
+      malformed = true;
+      continue;
+    }
     // Unsupported actions and categories are valid data outside our scope.
-    if (row?.actionType !== undefined && row.actionType !== ACTION_TYPE) continue;
-    if (typeof row?.category === "string" && !CATEGORY_IDS.includes(row.category)) continue;
-    const pair = row?.segment;
+    if (action !== ACTION_TYPE || !CATEGORY_IDS.includes(row.category)) continue;
+    const pair = row.segment;
     const segment = Array.isArray(pair) && pair.length === 2
       ? { start: pair[0], end: pair[1], category: row.category }
       : null;
