@@ -2,8 +2,8 @@
  * content/skipNotice.js — shows a small "skip notice" toast over the YouTube
  * player when skipEngine skips a segment: a localized "Skipped: <Category> · M:SS"
  * label (the length is optional), an Undo button, and a close button. Auto-dismisses
- * after a few seconds, but pauses while the pointer rests on it so it can't vanish
- * mid-reach. Each skip is also announced to screen readers via a persistent
+ * after a few seconds, pausing while hovered or focused. Each skip is also
+ * announced to screen readers via a persistent
  * aria-live region on document.body.
  *
  * View-only by design: the actual undo action (seeking the <video> back and
@@ -13,7 +13,7 @@
  * (skipEngine) and makes the toast headlessly testable with a spy callback.
  *
  * Discipline mirrors content/timelineMarkers.js:
- * - A monotonic `generation` (bumped by every show()/clear() AND by an Undo click)
+ * - A monotonic `generation` (bumped by every removal, including auto-dismiss)
  *   drops stale auto-dismiss timers and click handlers, so a navigation, a newer
  *   skip, or a repeated click on an already-consumed toast can never act twice —
  *   the Undo path is one-shot (a double-click reverses the stat only once).
@@ -78,12 +78,33 @@
    * @sideEffects Removes the toast from the DOM and clears the dismiss timer.
    */
   function remove() {
-    if (dismissTimer) {
+    generation++;
+    if (dismissTimer !== null) {
       clearTimeout(dismissTimer);
       dismissTimer = null;
     }
     if (toastEl && toastEl.parentNode) toastEl.parentNode.removeChild(toastEl);
     toastEl = null;
+  }
+
+  /** Pause dismissal while either pointer or keyboard focus is inside the notice. */
+  function watchDismissal(toast, gen) {
+    let hovered = false;
+    let focused = false;
+    function update() {
+      if (gen !== generation) return;
+      clearTimeout(dismissTimer);
+      dismissTimer = null;
+      if (hovered || focused) return;
+      dismissTimer = setTimeout(() => {
+        if (gen === generation && !hovered && !focused) remove();
+      }, DISMISS_MS);
+    }
+    toast.addEventListener("mouseenter", () => { hovered = true; update(); });
+    toast.addEventListener("mouseleave", () => { hovered = false; update(); });
+    toast.addEventListener("focusin", () => { focused = true; update(); });
+    toast.addEventListener("focusout", () => { focused = false; update(); });
+    update();
   }
 
   NS.skipNotice = {
@@ -105,11 +126,11 @@
         const length = opts && opts.length;
         const onUndo =
           opts && typeof opts.onUndo === "function" ? opts.onUndo : null;
+        remove(); // invalidate the old notice even if the player just disappeared
         const player = findPlayer();
         if (!player) return; // no player yet — fail open, skipping is unaffected
 
-        remove(); // drop any existing toast + its pending timer
-        const gen = ++generation;
+        const gen = generation;
 
         let labelText = NS.i18n.notice("skipped") + ": " + NS.i18n.catName(category);
         if (Number.isFinite(length) && NS.timelineGeometry) {
@@ -129,7 +150,6 @@
         undoBtn.textContent = NS.i18n.notice("undo");
         undoBtn.addEventListener("click", () => {
           if (gen !== generation) return; // stale or already-consumed toast
-          generation++; // one-shot: a repeated click on this button can't fire again
           remove();
           if (onUndo) {
             try {
@@ -158,30 +178,12 @@
         player.appendChild(toast);
         toastEl = toast;
 
-        // Keep the toast up while the pointer is on it, so it can't vanish mid-reach
-        // toward Undo. Pause on enter, re-arm a fresh timer on leave. Both are
-        // generation-guarded, so a stale toast's late mouseleave can't re-arm.
-        toast.addEventListener("mouseenter", () => {
-          if (gen !== generation) return;
-          if (dismissTimer) {
-            clearTimeout(dismissTimer);
-            dismissTimer = null;
-          }
-        });
-        toast.addEventListener("mouseleave", () => {
-          if (gen !== generation || dismissTimer) return;
-          dismissTimer = setTimeout(() => {
-            if (gen === generation) remove();
-          }, DISMISS_MS);
-        });
+        watchDismissal(toast, gen);
 
         // Announce the skip to screen readers via the persistent live region.
         const region = ensureSrRegion();
         if (region) region.textContent = labelText;
 
-        dismissTimer = setTimeout(() => {
-          if (gen === generation) remove();
-        }, DISMISS_MS);
       } catch (e) {
         NS.log("skipNotice.show error", e);
       }
@@ -195,7 +197,6 @@
      */
     clear() {
       try {
-        generation++;
         remove();
       } catch (e) {
         NS.log("skipNotice.clear error", e);

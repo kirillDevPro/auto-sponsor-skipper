@@ -67,7 +67,7 @@ function makeHarness({ withPlayer = true } = {}) {
   new Function("self", readFileSync(new URL("../content/timelineGeometry.js", import.meta.url), "utf8"))(self);
   const code = readFileSync(new URL("../content/skipNotice.js", import.meta.url), "utf8");
   new Function("self", "document", "setTimeout", "clearTimeout", code)(self, doc, setT, clrT);
-  return { NS, player, body, runPending };
+  return { NS, player, body, runPending, detachPlayer: () => { withPlayer = false; } };
 }
 
 // 1. show renders label + undo + close, appended to the player
@@ -193,6 +193,43 @@ function makeHarness({ withPlayer = true } = {}) {
   ok(region._text === "Skipped: Sponsor " + MID + " 1:04", "aria-live: region announces the skip");
   NS.skipNotice.clear();
   ok(body.children.filter((c) => c.className === "sbskip-sr-only").length === 1, "aria-live: single region survives clear()");
+}
+
+// 13. Every dismissal path retires the captured button and its timers.
+for (const reason of ["close", "timeout", "replacement without player"]) {
+  const { NS, player, runPending, detachPlayer } = makeHarness();
+  let undoCalls = 0;
+  NS.skipNotice.show({ category: "sponsor", onUndo: () => { undoCalls++; } });
+  const toast = player.children[0];
+  if (reason === "close") toast.children[2].click();
+  if (reason === "timeout") runPending();
+  if (reason === "replacement without player") {
+    detachPlayer();
+    NS.skipNotice.show({ category: "intro", onUndo: () => {} });
+  }
+  toast.children[1].click();
+  ok(undoCalls === 0 && !player.children.length, "stale Undo ignored after " + reason);
+}
+
+// 14. Keyboard and pointer users share the same pause, independently.
+{
+  const { NS, player, runPending } = makeHarness();
+  NS.skipNotice.show({ category: "sponsor", onUndo: () => {} });
+  const toast = player.children[0];
+  toast.dispatch("focusin");
+  runPending();
+  ok(player.children.length === 1, "focused button keeps the notice open");
+  toast.dispatch("mouseenter");
+  toast.dispatch("focusout");
+  runPending();
+  ok(player.children.length === 1, "losing focus does not dismiss a hovered notice");
+  toast.dispatch("focusin");
+  toast.dispatch("mouseleave");
+  runPending();
+  ok(player.children.length === 1, "leaving with the pointer does not dismiss a focused notice");
+  toast.dispatch("focusout");
+  runPending();
+  ok(!player.children.length, "dismissal resumes after both pointer and focus leave");
 }
 
 console.log(fails ? "FAILED" : "OK");

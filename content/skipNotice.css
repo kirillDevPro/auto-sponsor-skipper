@@ -69,6 +69,11 @@
   opacity: 0.8;
 }
 
+.sbskip-notice button:focus-visible {
+  outline: 2px solid #ECECEF;
+  outline-offset: 3px;
+}
+
 /* Visually-hidden aria-live region for the skip announcement. Clip-rect (not
    display:none / visibility:hidden, which would drop it from the a11y tree). */
 .sbskip-sr-only {
