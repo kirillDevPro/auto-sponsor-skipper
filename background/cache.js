@@ -72,10 +72,12 @@ function schedulePrune() {
 
 /**
  * List keys first, then read only groups over capacity. On older browsers
- * reuse the values from the initial full scan.
+ * reuse the values from the initial full scan. Before removing anything,
+ * re-read only the excess keys: another tab may have refreshed them.
+ * @param {boolean} [retry] - allow one new snapshot if candidates changed.
  * @returns {Promise<void>}
  */
-async function pruneIfNeeded() {
+async function pruneIfNeeded(retry = true) {
   const local = chrome.storage.local;
   const snapshot = typeof local.getKeys === "function" ? null : await local.get(null);
   const allKeys = snapshot ? Object.keys(snapshot) : await local.getKeys();
@@ -85,7 +87,17 @@ async function pruneIfNeeded() {
     .filter((keys) => keys.length > CACHE_MAX_ENTRIES);
   if (!groups.length) return;
   const values = snapshot ?? await local.get(groups.flat());
-  await local.remove(groups.flatMap((keys) => oldestKeys(keys, values)));
+  const candidates = groups.flatMap((keys) => oldestKeys(keys, values));
+  const current = await local.get(candidates);
+  const unchanged = candidates.filter((key) =>
+    key in current && current[key]?.fetchedAt === values[key]?.fetchedAt
+  );
+  if (unchanged.length) await local.remove(unchanged);
+  // Storage offers no conditional remove. Bound retries under continuous churn
+  // and leave a new snapshot to the next write if there is already one queued.
+  if (retry && unchanged.length < candidates.length && !pruneQueued) {
+    await pruneIfNeeded(false);
+  }
 }
 
 /**

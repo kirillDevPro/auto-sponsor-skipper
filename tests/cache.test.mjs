@@ -101,11 +101,12 @@ for (const k of Object.keys(store)) delete store[k];
 for (let i = 0; i < CACHE_MAX_ENTRIES + 2; i++) {
   store[CACHE_PREFIX + "f" + i] = { videoId: "f" + i, fetchedAt: T0 + i, status: "found", segments: [] };
 }
-let fallbackReads = 0;
-local.get = async (keys) => { fallbackReads++; return get(keys); };
+const fallbackReads = [];
+local.get = async (keys) => { fallbackReads.push(keys); return get(keys); };
 await setCached("ftrigger", "found", [], T0 + 9_000_000);
 local.get = get;
-ok(fallbackReads === 1, "fallback reuses the full snapshot instead of reading all entries twice");
+ok(fallbackReads.length === 2 && fallbackReads[0] === null && fallbackReads[1]?.length === 3,
+   "fallback reuses the full snapshot and rechecks only the three excess keys");
 const after3 = await chrome.storage.local.get(null);
 const segCount3 = Object.keys(after3).filter((k) => k.startsWith(CACHE_PREFIX)).length;
 ok(segCount3 === CACHE_MAX_ENTRIES, "fallback (no getKeys) path still caps sbseg_ (" + segCount3 + ")");
@@ -133,14 +134,15 @@ for (const k of Object.keys(store)) delete store[k];
 for (let i = 0; i < CACHE_MAX_ENTRIES; i++) {
   store[CACHE_PREFIX + "burst" + i] = { fetchedAt: T0 + i };
 }
-let keyReads = 0, valueReads = 0, removals = 0;
+let keyReads = 0, removals = 0;
+const valueReads = [];
 local.getKeys = async () => { keyReads++; return getKeys(); };
-local.get = async (keys) => { valueReads++; return get(keys); };
+local.get = async (keys) => { valueReads.push(keys.length); return get(keys); };
 local.remove = async (keys) => { removals++; return remove(keys); };
 await Promise.all(Array.from({ length: 15 }, (_, i) =>
   setCached("arrival" + i, "empty", [], T0 + 100000 + i)));
-ok(keyReads === 1 && valueReads === 1 && removals === 1,
-   "15 simultaneous arrivals share one key scan, value read and removal");
+ok(keyReads === 1 && valueReads.join() === [CACHE_MAX_ENTRIES + 15, 15].join() && removals === 1,
+   "15 simultaneous arrivals share one full read, 15-key check and removal");
 ok(Object.keys(store).length === CACHE_MAX_ENTRIES &&
    !store[CACHE_PREFIX + "burst14"] && store[CACHE_PREFIX + "burst15"],
    "batched pruning removes only the 15 oldest entries");
@@ -175,12 +177,41 @@ for (let i = 0; i < CACHE_MAX_ENTRIES; i++) {
   store[WL_PREFIX + "live" + i] = { fetchedAt: T0 + i };
 }
 store[WL_PREFIX + "invalid"] = { fetchedAt: "invalid" };
-valueReads = removals = 0;
+valueReads.length = removals = 0;
 await setCached("last", "empty", [], T0 + 300000);
-ok(valueReads === 1 && removals === 1, "two over-cap groups share the read and removal");
+ok(valueReads.join() === [2 * (CACHE_MAX_ENTRIES + 1), 2].join() && removals === 1,
+   "two over-cap groups share the full read, two-key check and removal");
 ok(!store[WL_PREFIX + "invalid"] && store[WL_PREFIX + "live0"] &&
    !store[CACHE_PREFIX + "burst17"] && store[CACHE_PREFIX + "burst18"] &&
    store.skipStats.count === 13, "prefixes trim independently without touching other storage");
+
+// An eviction candidate may be refreshed after the snapshot (e.g. another tab
+// re-stamped a whitelist decision). Do not erase its replacement.
+for (const prefix of [CACHE_PREFIX, WL_PREFIX]) {
+  for (const k of Object.keys(store)) delete store[k];
+  for (let i = 0; i < CACHE_MAX_ENTRIES + (prefix === WL_PREFIX ? 1 : 0); i++) {
+    store[prefix + i] = { fetchedAt: T0 + i };
+  }
+  if (prefix === CACHE_PREFIX) delete local.getKeys;
+  else local.getKeys = getKeys;
+  let refreshed = false, overlapping;
+  local.get = async (keys) => {
+    const snapshot = await get(keys);
+    if (!refreshed) {
+      refreshed = true;
+      if (prefix === CACHE_PREFIX) {
+        overlapping = setCached("0", "empty", [], T0 + 500000);
+      } else {
+        await local.set({ [prefix + "0"]: { fetchedAt: T0 + 500000, whitelisted: true } });
+      }
+    }
+    return snapshot;
+  };
+  await setCached("other", "empty", [], T0 + 400000);
+  await overlapping;
+  ok(store[prefix + "0"]?.fetchedAt === T0 + 500000 && !(prefix + "1" in store),
+     prefix + " refreshed during pruning survives, next oldest removed");
+}
 
 console.log(fails ? "FAILED" : "OK");
 process.exit(fails ? 1 : 0);
