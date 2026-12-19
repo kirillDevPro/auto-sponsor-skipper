@@ -12,7 +12,7 @@
 import { SETTINGS_KEY } from "../shared/categories.js";
 import { initCheckboxes } from "../shared/settingsControls.js";
 import { LANGUAGES } from "../shared/languages.js";
-import { chooseLanguage, loadSettings, updateSettings } from "../shared/settingsStore.js";
+import { chooseLanguage, loadSettings, mergeSettings, updateSettings } from "../shared/settingsStore.js";
 import { localizePage, onLanguageChange } from "../shared/i18n.js";
 
 let savedTimer;
@@ -69,7 +69,7 @@ export async function initGlobal() {
   langEl.addEventListener("change", async () => {
     // chooseLanguage, not updateSettings: this is the call that records an
     // explicit choice, which from here on outranks the browser-locale hint.
-    settings = await chooseLanguage(langEl.value);
+    await chooseLanguage(langEl.value);
     flashSaved();
   });
 
@@ -78,15 +78,15 @@ export async function initGlobal() {
     let v = parseInt(minEl.value, 10);
     if (!Number.isFinite(v) || v < 0) v = 0;
     minEl.value = String(v);
-    settings = await updateSettings((s) => {
+    await updateSettings((s) => {
       s.minSegmentLength = v;
     });
     flashSaved();
   });
 
-  chrome.storage.onChanged.addListener(async (changes, area) => {
+  chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "sync" && changes[SETTINGS_KEY]) {
-      settings = await loadSettings();
+      settings = mergeSettings(changes[SETTINGS_KEY].newValue, langEl.value);
       syncControls();
     }
   });

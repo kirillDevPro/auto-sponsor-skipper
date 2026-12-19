@@ -11,7 +11,7 @@
  */
 
 import { SETTINGS_KEY, STATS_KEY } from "../shared/categories.js";
-import { loadSettings, loadStats } from "../shared/settingsStore.js";
+import { loadSettings, loadStats, mergeSettings } from "../shared/settingsStore.js";
 import { initCheckboxes } from "../shared/settingsControls.js";
 import { t, localizePage, formatDuration, onLanguageChange } from "../shared/i18n.js";
 import { cacheKey, wlKey, isFresh } from "../shared/videoCache.js";
@@ -144,9 +144,9 @@ async function init() {
   });
 
   // Keep the popup's controls in sync if settings/stats change elsewhere.
-  chrome.storage.onChanged.addListener(async (changes, area) => {
+  chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "sync" && changes[SETTINGS_KEY]) {
-      settings = await loadSettings();
+      settings = mergeSettings(changes[SETTINGS_KEY].newValue, lang);
       syncControls();
       paintStatus(); // a category/master/min-length change alters what WILL be skipped
     }

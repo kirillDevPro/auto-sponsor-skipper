@@ -83,6 +83,20 @@ for (const page of ["options", "popup"]) {
   await h.sync.set({ settings: { ...saved, categories: { ...saved.categories, intro: false } } });
   await tick();
   ok(!h.nodes["cat-intro"].checked, page + ": external edits update focused checkboxes");
+  let release, reads = 0;
+  const original = chrome.storage.local.get;
+  chrome.storage.local.get = async () => {
+    if (++reads === 1) await new Promise((resolve) => { release = resolve; });
+    return {};
+  };
+  await h.sync.set({ settings: { ...h.stored.settings, enabled: true } });
+  await h.sync.set({ settings: { ...h.stored.settings, enabled: false } });
+  await tick();
+  release?.();
+  await tick();
+  ok(!h.nodes.enabled.checked, page + ": a late storage read cannot restore the first toggle");
+  ok(!reads, page + ": explicit-language toggle needs no local re-read");
+  chrome.storage.local.get = original;
   h.sync.set = async () => { throw new Error("quota"); };
   h.nodes["cat-intro"].checked = true;
   await h.nodes["cat-intro"].dispatch("change");
