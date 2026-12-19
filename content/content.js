@@ -180,10 +180,10 @@
     // Our own worker write may be delivered before or after sendResponse.
     // Let the pending load bind once, and ignore equal data after binding.
     const old = watch.segments;
-    if (old && old.length === segments.length && old.every((s, i) =>
+    const same = old && old.length === segments.length && old.every((s, i) =>
       s.start === segments[i].start && s.end === segments[i].end && s.category === segments[i].category
-    )) return;
-    watch.segments = segments;
+    );
+    if (!same) watch.segments = segments;
     if (!playerWait) bindPlayer(true);
   };
 

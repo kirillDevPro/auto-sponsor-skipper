@@ -360,5 +360,23 @@ for (const cacheFirst of [true, false]) {
   ok(!c.store.sbwl_VIDEOtttttt && !!c.store.sbwl_VIDEOuuuuuu, "a late failure invalidates only its own video's stamp");
 }
 
+// 20. An empty-to-empty refresh can also repair the popup after a storage outage.
+{
+  const c = makeContent({ rejectSet: true });
+  await c.ready();
+  let draws = 0;
+  const videoId = "VIDEOvvvvvv";
+  c.NS.timelineMarkers.render = () => { draws++; };
+  c.NS.getSegments = async () => ({ ok: true, status: "empty", segments: [] });
+  await c.run(videoId);
+  await tick();
+  c.setRejectSet(false);
+  c.refresh();
+  ok(c.setCalls.length === 1, "routine player polls never hammer failed storage");
+  c.NS.onSegmentCacheChanged({ videoId, fetchedAt: Date.now(), status: "empty", segments: [] });
+  ok(c.store.sbwl_VIDEOvvvvvv?.whitelisted === false && draws === 1,
+     "same empty data recovers a failed publication without another render");
+}
+
 console.log(fails ? "FAILED" : "OK");
 process.exit(fails ? 1 : 0);
