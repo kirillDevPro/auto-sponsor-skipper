@@ -61,8 +61,9 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
   return {
     NS, store, setCalls, removeCalls, timers,
     run: (id) => { current = id; return onVideo(id); },
-    replace(video) { if (player) player.isConnected = false; player = video; },
-    refresh: (fast = false) => refresh?.(fast),
+    replace(video, keepOld = false) { if (player && !keepOld) player.isConnected = false; player = video; },
+    setChannel(value) { channel = value; },
+    refresh: () => refresh?.(),
     ready: tick,
     setRejectSet: (v) => { rejectSet = v; } // toggle set-rejection between runs
   };
@@ -196,10 +197,14 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
   ok(applied.at(-1) === null && !c.store.sbwl_VIDEOjjjjjj, "a missing player detaches and clears the decision");
   const later = { isConnected: true };
   c.replace(later);
-  c.refresh(true);
+  c.refresh();
   ok(applied.at(-1) === later && rendered.at(-1) === later && c.store.sbwl_VIDEOjjjjjj?.whitelisted === false,
      "late remount restores engine, markers and whitelist record");
   ok(requests === 1, "a remount reuses segments without another request");
+  const third = { isConnected: true };
+  c.replace(third, true);
+  c.refresh();
+  ok(applied.at(-1) === third && later.isConnected, "poll detects replacement even when old player stays connected");
 }
 
 // 11. An abandoned load must not apply or publish onto a different watch page.
@@ -216,6 +221,37 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
   await pending;
   ok(!c.store.sbwl_VIDEOkkkkkk && c.store.sbwl_VIDEOllllll?.whitelisted === false,
      "older pending response cannot publish a decision after navigation");
+}
+
+// 12. Channel metadata can arrive after the player on the same watch URL.
+{
+  const c = makeContent({ channel: "@previous", whitelist: ["@new"] });
+  await c.ready();
+  await c.run("VIDEOmmmmmm");
+  c.setChannel("@new");
+  c.refresh();
+  ok(c.store.sbwl_VIDEOmmmmmm?.whitelisted === true, "late channel metadata corrects the whitelist decision");
+  c.refresh();
+  ok(c.setCalls.length === 2, "unchanged channel metadata does not cause repeated writes");
+  c.setChannel("@other");
+  c.refresh();
+  ok(c.store.sbwl_VIDEOmmmmmm?.whitelisted === false, "owner replacement also detected by safety poll");
+}
+
+// 13. A failed whitelist read cannot carry a previous allow decision to a remount.
+{
+  const c = makeContent();
+  await c.ready();
+  await c.run("VIDEOnnnnnn");
+  const applied = [];
+  c.NS.skipEngine.apply = (video) => applied.push(video);
+  c.NS.settings.whitelist = async () => { throw new Error("storage unavailable"); };
+  await c.NS.onWhitelistChanged();
+  await tick();
+  c.replace({ isConnected: true });
+  c.refresh();
+  ok(applied.includes(null) && !applied.at(-1) && !c.store.sbwl_VIDEOnnnnnn,
+     "whitelist failure suspends enforcement through remount and clears the old stamp");
 }
 
 console.log(fails ? "FAILED" : "OK");

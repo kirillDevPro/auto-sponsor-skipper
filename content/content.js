@@ -58,23 +58,21 @@
    * @param {boolean} [force] - apply new data even if the player is unchanged.
    */
   function bindPlayer(force = false) {
-    if (!watch || !watch.segments || !watch.whitelist) return;
-    const video = NS.videoTarget.current();
-    if (!force && watch.video === video) return;
-    if (watch.video && watch.video !== video) NS.skipNotice.clear();
-    const channel = watch.whitelist.length ? NS.channel.current() : null;
+    if (!watch || !watch.segments) return;
+    // A missing list means a live storage read failed. Do not bind a player
+    // until the list is known, even if a previous player was allowed to skip.
+    const video = watch.whitelist ? NS.videoTarget.current() : null;
+    const channel = video && watch.whitelist.length ? NS.channel.current() : null;
     const whitelisted = !!(channel && watch.whitelist.includes(channel));
     const previous = watch.video;
+    if (!force && previous === video && watch.whitelisted === whitelisted) return;
+    if (previous && previous !== video) NS.skipNotice.clear();
     watch.video = video;
+    watch.whitelisted = whitelisted;
     NS.skipEngine.apply(video, watch.segments, { whitelisted });
     NS.timelineMarkers.render(video, watch.segments, { whitelisted });
     if (video) writeWlRecord(watch.videoId, whitelisted);
     else if (previous) writeWlRecord(watch.videoId, null);
-  }
-
-  /** Reuse the current data after a remount, including one after the initial timeout. */
-  function refreshPlayer(mediaEvent) {
-    if (mediaEvent || !watch?.video?.isConnected) bindPlayer();
   }
 
   /**
@@ -123,6 +121,9 @@
         }, 45000 * (attempt + 1));
       }
     } catch (err) {
+      if (!isCurrent()) return;
+      watch.whitelist = null;
+      bindPlayer();
       NS.log("onVideo error", err);
     } finally {
       wait.abort();
@@ -148,5 +149,5 @@
   NS.settings
     .load()
     .catch(() => {})
-    .then(() => NS.navigation.start(onVideo, refreshPlayer));
+    .then(() => NS.navigation.start(onVideo, bindPlayer));
 })();

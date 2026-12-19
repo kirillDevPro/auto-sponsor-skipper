@@ -24,7 +24,7 @@
   let onVideo = null;
   let onRefresh = null;
 
-  function check(event) {
+  function check() {
     const id = parseVideoId();
     if (id !== currentId) {
       currentId = id;
@@ -32,9 +32,8 @@
       // the orchestrator can clear stale segments and cancel pending retries.
       if (typeof onVideo === "function") onVideo(id);
     } else if (id && onRefresh) {
-      // The URL can stay put while YouTube replaces the player. A media
-      // event warrants a fresh lookup even if the old element is still attached.
-      onRefresh(!!event);
+      // The URL can stay put while YouTube replaces the player or its owner.
+      onRefresh();
     }
   }
 
@@ -42,7 +41,7 @@
     /**
      * Begin watching for video changes.
      * @param {(videoId: string|null) => void} callback
-     * @param {(mediaEvent: boolean) => void} [refresh] - same-video check.
+     * @param {() => void} [refresh] - same-video check.
      */
     start(callback, refresh) {
       onVideo = callback;
