@@ -33,7 +33,7 @@ export function initCheckboxes(container, language, toggles) {
       const checked = input.checked;
       pending++;
       let atWrite;
-      const saved = await saveChange(() => updateSettings((settings) => {
+      const saved = await saveChange(input, () => updateSettings((settings) => {
         atWrite = revision;
         owner(settings)[key] = checked;
       }));

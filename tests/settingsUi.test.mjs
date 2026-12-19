@@ -33,7 +33,7 @@ function harness() {
   }
   globalThis.document = {
     documentElement: {}, activeElement: null, body: element(), querySelectorAll: () => [],
-    createElement: element, getElementById: (id) => nodes[id] ??= element()
+    createElement: element, getElementById: (id) => nodes[id] ??= Object.assign(element(), { hidden: id === "save-error" })
   };
   const stored = { settings: structuredClone(DEFAULT_SETTINGS) };
   const publish = (changes, area) => { for (const fn of listeners) fn(changes, area); };
@@ -171,6 +171,22 @@ for (const page of ["options", "popup"]) {
   await enabled.dispatch("change");
   ok(h.nodes["general-saved"].classList.contains("show") && h.nodes["save-error"].hidden,
      "successful retry dismisses the storage alert");
+  let writes = 0;
+  h.sync.set = async (result) => {
+    if (!writes++) throw new Error("quota");
+    await write(result);
+  };
+  min.value = "7";
+  const failed = min.dispatch("change");
+  min.dispatch("blur");
+  enabled.checked = true;
+  await Promise.all([failed, enabled.dispatch("change")]);
+  ok(!h.nodes["save-error"].hidden && !h.nodes["general-saved"].classList.contains("show") &&
+     min.value === "25" && h.stored.settings.enabled, "another successful field cannot hide the failed edit");
+  min.value = "7";
+  await min.dispatch("change");
+  ok(h.nodes["save-error"].hidden && h.nodes["general-saved"].classList.contains("show"),
+     "retry of the failed field clears its own error");
   h.sync.set = async (result) => { h.stored.settings = result.settings; };
   min.value = "8";
   await min.dispatch("change");

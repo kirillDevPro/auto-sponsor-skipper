@@ -15,6 +15,7 @@ import { saveChange } from "../shared/saveFeedback.js";
 export function initStatistics(language) {
   const count = document.getElementById("stat-count");
   const time = document.getElementById("stat-time");
-  document.getElementById("stat-reset").addEventListener("click", () => saveChange(resetStats));
+  const reset = document.getElementById("stat-reset");
+  reset.addEventListener("click", () => saveChange(reset, resetStats));
   return bindStats(count, time, language);
 }

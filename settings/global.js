@@ -55,7 +55,7 @@ export function initGlobal(settings) {
     // chooseLanguage, not updateSettings: this is the call that records an
     // explicit choice, which from here on outranks the browser-locale hint.
     const choice = langEl.value;
-    const saved = await saveChange(() => chooseLanguage(choice));
+    const saved = await saveChange(langEl, () => chooseLanguage(choice));
     if (!saved && langEl.value === choice) langEl.value = language;
   });
 
@@ -66,7 +66,7 @@ export function initGlobal(settings) {
     minEl.value = String(seconds);
     pendingLength++;
     let atWrite;
-    const saved = await saveChange(() => updateSettings((s) => {
+    const saved = await saveChange(minEl, () => updateSettings((s) => {
       atWrite = settings;
       s.minSegmentLength = seconds;
     }));

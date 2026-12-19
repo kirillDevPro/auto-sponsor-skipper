@@ -102,7 +102,7 @@ export function initWhitelist(lang) {
       btn.textContent = t(lang, "settings_remove");
       btn.setAttribute("aria-label", btn.textContent + " " + ch);
       btn.addEventListener("click", () =>
-        saveChange(() => updateWhitelist((items) => items.filter((item) => item !== ch)))
+        saveChange(btn, () => updateWhitelist((items) => items.filter((item) => item !== ch)))
       );
       li.append(span, btn);
       listEl.append(li);
@@ -123,7 +123,7 @@ export function initWhitelist(lang) {
       return;
     }
     inputEl.setCustomValidity("");
-    const saved = await saveChange(() => updateWhitelist((items) =>
+    const saved = await saveChange(inputEl, () => updateWhitelist((items) =>
       items.some((item) => channelKey(item) === ch) ? items : [...items, ch]
     ));
     if (saved && inputEl.value === raw) inputEl.value = "";
