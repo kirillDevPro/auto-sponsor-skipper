@@ -42,7 +42,7 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
   let player = videoNull ? null : { isConnected: true };
   NS.videoTarget = { waitFor: async () => player, current: () => player };
   NS.settings = { load: async () => {}, whitelist: async () => whitelist, get: () => ({}) };
-  NS.channel = { current: () => channel };
+  NS.channel = { isWhitelisted: (list) => !!channel && list.includes(channel) };
   NS.skipEngine = { apply() {}, clear() {}, reapply() {} };
   NS.timelineMarkers = { render() {}, clear() {}, reapply() {} };
   NS.skipNotice = { clear() {} };

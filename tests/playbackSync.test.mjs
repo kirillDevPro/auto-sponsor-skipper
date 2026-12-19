@@ -70,7 +70,7 @@ globalThis.document = {
 };
 const self = {};
 const load = (file) => new Function("self", readFileSync(new URL("../content/" + file + ".js", import.meta.url), "utf8"))(self);
-for (const script of ["config", "swClient", "settingsClient", "segmentFilter", "skipEngine"]) load(script);
+for (const script of ["config", "swClient", "settingsClient", "channel", "segmentFilter", "skipEngine"]) load(script);
 const ns = self.__SBSKIP__;
 const player = Object.assign(new EventTarget(), { currentTime: 12, duration: 100, isConnected: true });
 const play = (time) => { player.currentTime = time; player.dispatchEvent(new Event("timeupdate")); };
@@ -78,7 +78,7 @@ let skips = 0, notice;
 ns.log = () => {};
 ns.skipCounter = { record() { skips++; }, unrecord() { skips--; } };
 ns.skipNotice = { show(value) { notice = value; }, clear() {} };
-ns.channel = { current: () => "@owner" };
+ns.channel.current = () => "@owner";
 ns.videoTarget = { current: () => player, waitFor: async () => player };
 const draws = [];
 ns.timelineMarkers = {

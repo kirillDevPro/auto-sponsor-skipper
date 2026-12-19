@@ -13,30 +13,53 @@ import { WHITELIST_KEY } from "../shared/categories.js";
 import { loadWhitelist, updateWhitelist } from "../shared/settingsStore.js";
 import { t, getLanguage, onLanguageChange } from "../shared/i18n.js";
 
+// Mirrored in content/channel.js for the classic scripts. See tests/whitelist.test.mjs.
+/** Decode one stored ID. Only handles are case-insensitive. */
+function channelKey(value) {
+  if (typeof value !== "string" || /%2f/i.test(value)) return null;
+  let id;
+  try {
+    id = decodeURIComponent(value).normalize("NFC");
+  } catch {
+    return null;
+  }
+  if (/^@[\p{L}\p{N}][\p{L}\p{N}\p{M}._·-]*$/u.test(id) && !/[._·-]$/.test(id)) {
+    return id.toLowerCase();
+  }
+  if (/^channel\/UC[A-Za-z0-9_-]+$/.test(id)) return id;
+  if (/^(?:c|user)\/[\p{L}\p{N}\p{M}._·-]+$/u.test(id)) return id;
+  return null;
+}
+
+/** Read the first channel path component, never the query or fragment. */
+function channelFromUrl(value) {
+  let url;
+  try {
+    url = new URL(value, "https://www.youtube.com");
+  } catch {
+    return null;
+  }
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.port ||
+      !/^(?:www\.|m\.|music\.)?youtube\.com$/.test(url.hostname)) return null;
+  const [, first, second] = url.pathname.split("/");
+  return channelKey(["channel", "user", "c"].includes(first) ? first + "/" + (second || "") : first);
+}
+
 /**
- * Normalize user input (handle, channel id, or a full URL) to the SAME id form
- * content/channel.js returns, so the entry actually matches at skip time:
- * "@handle", "channel/UC...", "c/name", or "user/name". Unrecognized input
- * returns null (not stored) rather than a value that could never match.
- * @param {string} raw - user-entered channel text or URL.
- * @returns {string|null} normalized channel id/handle, or null when unsupported.
- * @sideEffects None.
+ * Normalize a pasted YouTube channel URL, ID or handle into a storage key.
+ * @param {string} raw
+ * @returns {string|null} null for unrelated URLs and malformed input.
  */
 export function normalizeChannel(raw) {
-  const s = (raw || "").trim();
-  if (!s) return null;
-
-  // Any of the four id forms present (also covers a pasted full URL).
-  const m = s.match(/(@[^/?#\s]+|channel\/[^/?#\s]+|c\/[^/?#\s]+|user\/[^/?#\s]+)/);
-  if (m) return m[1];
-
-  // A bare channel ID (UC + ~22 chars); content/channel.js sees "channel/UC...".
-  if (/^UC[0-9A-Za-z_-]{10,}$/.test(s)) return "channel/" + s;
-
-  // A bare handle typed without the leading @.
-  if (/^[A-Za-z0-9._-]+$/.test(s)) return "@" + s;
-
-  return null; // unsupported format; don't store an unmatchable entry
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!value || /[\s\\]/.test(value)) return null;
+  if (/^(?:https?:\/\/|\/)/i.test(value)) return channelFromUrl(value);
+  if (/^(?:www\.|m\.|music\.)?youtube\.com(?:\/|$)/i.test(value)) {
+    return channelFromUrl("https://" + value);
+  }
+  if (/^UC[A-Za-z0-9_-]{10,}$/.test(value)) return "channel/" + value;
+  if (value.includes("/") || value.startsWith("@")) return channelKey(value);
+  return channelKey("@" + value);
 }
 
 /**
@@ -92,9 +115,9 @@ export async function initWhitelist() {
    */
   async function add() {
     const ch = normalizeChannel(inputEl.value);
-    inputEl.value = "";
     if (!ch) return;
-    list = await updateWhitelist((l) => (l.includes(ch) ? l : [...l, ch]));
+    inputEl.value = "";
+    list = await updateWhitelist((l) => (l.some((item) => channelKey(item) === ch) ? l : [...l, ch]));
     render();
   }
 

@@ -62,8 +62,8 @@
     // A missing list means a live storage read failed. Do not bind a player
     // until the list is known, even if a previous player was allowed to skip.
     const video = watch.whitelist ? NS.videoTarget.current() : null;
-    const channel = video && watch.whitelist.length ? NS.channel.current() : null;
-    const whitelisted = !!(channel && watch.whitelist.includes(channel));
+    const whitelisted = !!(video && watch.whitelist.length &&
+      NS.channel.isWhitelisted(watch.whitelist, watch.videoId));
     const previous = watch.video;
     if (previous === video && watch.whitelisted === whitelisted && watch.applied === watch.segments) {
       if (video && retryStamp && watch.stampFailed) writeWlRecord(whitelisted);

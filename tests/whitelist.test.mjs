@@ -2,6 +2,7 @@
 // actually return ("@handle", "channel/UC...", "c/name", "user/name"), else
 // null. Run: node tests/whitelist.test.mjs
 import { normalizeChannel } from "../settings/whitelist.js";
+import { readFileSync } from "node:fs";
 
 let fails = 0;
 const eq = (got, want, msg) => {
@@ -21,6 +22,56 @@ eq(normalizeChannel(""), null, "empty -> null");
 eq(normalizeChannel("   "), null, "whitespace -> null");
 eq(normalizeChannel("has spaces!!"), null, "unmatchable -> null (not stored)");
 eq(normalizeChannel("@"), null, "lone @ -> null");
+
+const unicode = "@\u0422\u0435\u0441\u0442";
+const encoded = "@" + encodeURIComponent(unicode.slice(1));
+const canonical = unicode.toLowerCase();
+for (const value of [unicode, unicode.slice(1), encoded, "youtube.com/" + encoded,
+  "https://www.youtube.com/" + encoded + "/videos?view=1#about", "https://m.youtube.com/" + unicode]) {
+  eq(normalizeChannel(value), canonical, "normalize localized handle " + value);
+}
+eq(normalizeChannel("@Cafe\u0301"), "@caf\u00e9", "canonical composition of combining marks");
+eq(normalizeChannel("https://youtube.com/%40Mix_1"), "@mix_1", "encoded @ in a channel URL");
+eq(normalizeChannel("https://youtube.com/user/SomeUser/featured"), "user/SomeUser", "legacy channel page with suffix");
+for (const bad of ["alice@example.com", "@foo bar", "foo @test", "https://notyoutube.com/@test",
+  "https://www.youtube.com.evil.example/@test", "https://www.youtube.com/watch?v=abc&who=@test",
+  "https://www.youtube.com/watch/@test", "https://example.com/channel/UCabcdefghijklmnopqrstuv",
+  "@bad%2Fname", "@bad%2", "@bad%20name", "@@foo", "channel/", "user/", "https://youtube.com/"]) {
+  eq(normalizeChannel(bad), null, "reject unrelated text or URL " + bad);
+}
+
+// Compare the user input path against the real DOM reader, including legacy
+// percent-encoded entries which must work without rewriting the user's list.
+let href = "", metaId = null, metaChannel = null;
+const document = {
+  querySelector(sel) {
+    if (sel.includes('itemprop="videoId"')) return metaId ? { content: metaId } : null;
+    if (sel.includes('itemprop="channelId"')) return metaChannel ? { content: metaChannel } : null;
+    if (sel === "a.ytd-channel-name") return { href: "https://www.youtube.com/@recommendation" };
+    return href ? { href } : null;
+  }
+};
+const self = { __SBSKIP__: {} };
+new Function("self", "document", readFileSync(new URL("../content/channel.js", import.meta.url), "utf8"))(self, document);
+const channel = self.__SBSKIP__.channel;
+for (const value of [encoded, "@SomeName", "user/SomeUser", "c/SomeName", "channel/UCabcdefghijklmnopqrstuv"]) {
+  href = "https://www.youtube.com/" + value;
+  eq(channel.current(), normalizeChannel(value), "editor and owner link agree for " + value);
+}
+href = "https://www.youtube.com/" + encoded;
+eq(channel.isWhitelisted?.([unicode], "id"), true, "typed Unicode matches encoded owner");
+eq(channel.isWhitelisted?.([encoded], "id"), true, "older encoded item still matches");
+eq(channel.isWhitelisted?.([canonical], "id"), true, "handle matching is case insensitive");
+const channelId = "UCabcdefghijklmnopqrstuv";
+metaId = "id";
+metaChannel = channelId;
+eq(channel.isWhitelisted?.(["channel/" + channelId], "id"), true, "same-video metadata matches an id behind a handle");
+eq(channel.isWhitelisted?.(["channel/" + channelId.toUpperCase()], "id"), false, "channel ids keep their case");
+eq(channel.isWhitelisted?.(["channel/" + channelId], "new"), false, "wrong video's channel metadata is ignored");
+href = "";
+eq(channel.current(), null, "a recommendation cannot stand in for the owner");
+href = "https://notyoutube.com/@foreign";
+eq(channel.current(), null, "foreign owner URL fails open");
 
 console.log(fails ? "FAILED" : "OK");
 process.exit(fails ? 1 : 0);
