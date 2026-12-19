@@ -60,17 +60,29 @@ export async function fetchSegments(videoId, fetchImpl = fetch) {
 
   if (!Array.isArray(videos)) throw new Error("Invalid SponsorBlock response");
   const mine = videos.find((v) => v?.videoID === videoId);
-  if (!mine) return { status: "empty", segments: [] };
+  if (!mine) {
+    if (videos.length && !videos.some((v) => typeof v?.videoID === "string" && v.videoID)) {
+      throw new Error("Missing SponsorBlock video IDs");
+    }
+    return { status: "empty", segments: [] };
+  }
   if (!Array.isArray(mine.segments)) throw new Error("Invalid SponsorBlock segments");
 
   const segments = [];
+  let malformed = false;
   for (const row of mine.segments) {
-    if (!Array.isArray(row?.segment) || row.segment.length !== 2) continue;
-    if (row.actionType !== undefined && row.actionType !== ACTION_TYPE) continue;
-    const [start, end] = row.segment;
-    const segment = { start, end, category: row.category };
+    // Unsupported actions and categories are valid data outside our scope.
+    if (row?.actionType !== undefined && row.actionType !== ACTION_TYPE) continue;
+    if (typeof row?.category === "string" && !CATEGORY_IDS.includes(row.category)) continue;
+    const pair = row?.segment;
+    const segment = Array.isArray(pair) && pair.length === 2
+      ? { start: pair[0], end: pair[1], category: row.category }
+      : null;
     if (isSkipSegment(segment)) segments.push(segment);
+    else malformed = true;
   }
+  // Keep valid siblings. With none left, let the caller retry a corrupt response.
+  if (!segments.length && malformed) throw new Error("Invalid SponsorBlock segment data");
   segments.sort((a, b) => a.start - b.start);
   return segments.length
     ? { status: "found", segments }

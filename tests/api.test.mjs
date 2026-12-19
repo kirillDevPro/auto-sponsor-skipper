@@ -69,10 +69,22 @@ try {
 ok(mixed?.status === "found" && mixed.segments.length === 1 && mixed.segments[0].category === "hook",
    "invalid rows are isolated, only a valid skip at zero survives");
 
-for (const malformed of [{}, [{ videoID: "5GKIUKsrnKo", segments: null }]]) {
+for (const malformed of [
+  {}, [null], [{ videoID: "5GKIUKsrnKo", segments: null }],
+  [{ videoID: "5GKIUKsrnKo", segments: [null] }],
+  [{ videoID: "5GKIUKsrnKo", segments: [{ category: "sponsor", segment: [5, 0] }] }]
+]) {
   let failed = false;
   try { await fetchSegments("5GKIUKsrnKo", mockFetch(200, malformed)); } catch { failed = true; }
   ok(failed, "malformed response is a retryable failure, not a negative cache hit");
+}
+
+for (const segments of [
+  [], [{ category: "sponsor", actionType: "mute", segment: [1, 2] }],
+  [{ category: "unknown", segment: [1, 2] }]
+]) {
+  const result = await fetchSegments("5GKIUKsrnKo", mockFetch(200, [{ videoID: "5GKIUKsrnKo", segments }]));
+  ok(result.status === "empty", "no applicable skip rows is a legitimate empty result");
 }
 
 // Trigger the real abort callback during JSON consumption without waiting 8s.
