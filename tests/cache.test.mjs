@@ -21,6 +21,8 @@ globalThis.chrome = {
 const { getCached, setCached } = await import("../background/cache.js");
 const { CACHE_MAX_ENTRIES } = await import("../background/constants.js");
 const { CACHE_PREFIX, WL_PREFIX } = await import("../shared/videoCache.js");
+const local = chrome.storage.local;
+const { get, getKeys, remove } = local;
 
 let fails = 0;
 const ok = (c, msg) => { if (!c) { console.log("[FAIL]", msg); fails++; } else console.log("[PASS]", msg); };
@@ -99,7 +101,11 @@ for (const k of Object.keys(store)) delete store[k];
 for (let i = 0; i < CACHE_MAX_ENTRIES + 2; i++) {
   store[CACHE_PREFIX + "f" + i] = { videoId: "f" + i, fetchedAt: T0 + i, status: "found", segments: [] };
 }
+let fallbackReads = 0;
+local.get = async (keys) => { fallbackReads++; return get(keys); };
 await setCached("ftrigger", "found", [], T0 + 9_000_000);
+local.get = get;
+ok(fallbackReads === 1, "fallback reuses the full snapshot instead of reading all entries twice");
 const after3 = await chrome.storage.local.get(null);
 const segCount3 = Object.keys(after3).filter((k) => k.startsWith(CACHE_PREFIX)).length;
 ok(segCount3 === CACHE_MAX_ENTRIES, "fallback (no getKeys) path still caps sbseg_ (" + segCount3 + ")");
@@ -121,6 +127,60 @@ chrome.storage.local.remove = realRemove;
 ok(!setThrew, "setCached resolves even when pruning throws");
 ok(result && result.status === "found", "setCached returns the written entry despite a prune failure");
 ok(CACHE_PREFIX + "survivor" in store, "the segment write persisted despite the prune failure");
+
+// A burst across distinct videos should need only one pass over the full cache.
+for (const k of Object.keys(store)) delete store[k];
+for (let i = 0; i < CACHE_MAX_ENTRIES; i++) {
+  store[CACHE_PREFIX + "burst" + i] = { fetchedAt: T0 + i };
+}
+let keyReads = 0, valueReads = 0, removals = 0;
+local.getKeys = async () => { keyReads++; return getKeys(); };
+local.get = async (keys) => { valueReads++; return get(keys); };
+local.remove = async (keys) => { removals++; return remove(keys); };
+await Promise.all(Array.from({ length: 15 }, (_, i) =>
+  setCached("arrival" + i, "empty", [], T0 + 100000 + i)));
+ok(keyReads === 1 && valueReads === 1 && removals === 1,
+   "15 simultaneous arrivals share one key scan, value read and removal");
+ok(Object.keys(store).length === CACHE_MAX_ENTRIES &&
+   !store[CACHE_PREFIX + "burst14"] && store[CACHE_PREFIX + "burst15"],
+   "batched pruning removes only the 15 oldest entries");
+
+// A write that completes after a snapshot was taken needs a follow-up pass.
+let release;
+let scanned;
+const scanning = new Promise((resolve) => { scanned = resolve; });
+let scans = 0;
+local.getKeys = async () => {
+  const keys = await getKeys();
+  if (++scans === 1) {
+    scanned();
+    await new Promise((resolve) => { release = resolve; });
+  }
+  return keys;
+};
+const first = setCached("first", "empty", [], T0 + 200000);
+await scanning;
+const next = setCached("second", "empty", [], T0 + 200001);
+await Promise.resolve();
+release();
+await Promise.all([first, next]);
+ok(scans === 2 && Object.keys(store).length === CACHE_MAX_ENTRIES,
+   "arrivals during a pass schedule a second snapshot and restore the cap");
+ok(store[CACHE_PREFIX + "first"] && store[CACHE_PREFIX + "second"],
+   "both late arrivals survive pruning");
+
+// Both groups over cap, with an unrelated local key and a broken timestamp.
+store.skipStats = { count: 13, seconds: 45 };
+for (let i = 0; i < CACHE_MAX_ENTRIES; i++) {
+  store[WL_PREFIX + "live" + i] = { fetchedAt: T0 + i };
+}
+store[WL_PREFIX + "invalid"] = { fetchedAt: "invalid" };
+valueReads = removals = 0;
+await setCached("last", "empty", [], T0 + 300000);
+ok(valueReads === 1 && removals === 1, "two over-cap groups share the read and removal");
+ok(!store[WL_PREFIX + "invalid"] && store[WL_PREFIX + "live0"] &&
+   !store[CACHE_PREFIX + "burst17"] && store[CACHE_PREFIX + "burst18"] &&
+   store.skipStats.count === 13, "prefixes trim independently without touching other storage");
 
 console.log(fails ? "FAILED" : "OK");
 process.exit(fails ? 1 : 0);

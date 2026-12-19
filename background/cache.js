@@ -9,13 +9,8 @@
  * needing the `unlimitedStorage` permission. The service worker owns this one
  * best-effort prune pass; the content script writes sbwl_ but never prunes (it
  * would race across tabs), so the cap is EVENTUAL — enforced by a later successful
- * prune pass during a segment fetch. Both groups normally grow one-per-video; a
- * sustained SW-unreachable spell
- * can let sbwl_ run over the cap until the next successful fetch prunes it, but each
- * record is tiny (an id + a boolean + a timestamp), so it stays far under quota.
- * Both prefixes share one prune pass: a failure stops the rest of that pass, but
- * the pass is best-effort as a whole, so maintenance failure never turns a
- * successful segment write into a fetch error.
+ * prune pass during a segment fetch. Each prefix has its own cap. The worker
+ * batches their removals in a single best-effort storage call.
  */
 
 import { CACHE_MAX_ENTRIES } from "./constants.js";
@@ -49,50 +44,60 @@ export async function getCached(videoId, now) {
 export async function setCached(videoId, status, segments, now) {
   const entry = { videoId, fetchedAt: now, status, segments: segments || [] };
   await chrome.storage.local.set({ [cacheKey(videoId)]: entry });
-  // Pruning is best-effort capacity maintenance: a storage hiccup while trimming
-  // (either group) must NEVER turn a successful segment write into a failure that
-  // segmentService would cache as "error", disabling skipping.
-  try {
-    await pruneIfNeeded();
-  } catch (e) {
-    console.debug("[AutoSponsorSkipper] cache prune error", e);
-  }
+  await schedulePrune();
   return entry;
 }
 
+// Writes completed before a scan starts share its snapshot. A write arriving
+// during the scan queues one follow-up, never another concurrent full scan.
+// Suspension can discard this optimization: the next write always checks the cap.
+let pruneTail = Promise.resolve();
+let pruneQueued = false;
+
+/** @returns {Promise<void>} Best-effort maintenance covering this write. */
+function schedulePrune() {
+  if (!pruneQueued) {
+    pruneQueued = true;
+    pruneTail = pruneTail.then(async () => {
+      pruneQueued = false;
+      try {
+        await pruneIfNeeded();
+      } catch (error) {
+        console.debug("[AutoSponsorSkipper] cache prune error", error);
+      }
+    });
+  }
+  return pruneTail;
+}
+
 /**
- * Prune both per-video key groups beyond CACHE_MAX_ENTRIES in one pass. The
- * caller makes the pass best-effort; there is no per-prefix failure isolation.
- * The common (under-cap) path lists only keys — via getKeys() when available —
- * so a write doesn't read every stored value on every fetch; values are read
- * only for a group we must prune.
+ * List keys first, then read only groups over capacity. On older browsers
+ * reuse the values from the initial full scan.
  * @returns {Promise<void>}
  */
 async function pruneIfNeeded() {
   const local = chrome.storage.local;
-  const allKeys =
-    typeof local.getKeys === "function"
-      ? await local.getKeys()
-      : Object.keys(await local.get(null));
-  for (const prefix of [CACHE_PREFIX, WL_PREFIX]) {
-    await prunePrefix(local, allKeys.filter((k) => k.startsWith(prefix)));
-  }
+  const snapshot = typeof local.getKeys === "function" ? null : await local.get(null);
+  const allKeys = snapshot ? Object.keys(snapshot) : await local.getKeys();
+  if (allKeys.length <= CACHE_MAX_ENTRIES) return;
+  const groups = [CACHE_PREFIX, WL_PREFIX]
+    .map((prefix) => allKeys.filter((key) => key.startsWith(prefix)))
+    .filter((keys) => keys.length > CACHE_MAX_ENTRIES);
+  if (!groups.length) return;
+  const values = snapshot ?? await local.get(groups.flat());
+  await local.remove(groups.flatMap((keys) => oldestKeys(keys, values)));
 }
 
 /**
- * Oldest-first prune of one prefix group down to CACHE_MAX_ENTRIES. A missing
- * fetchedAt sorts as 0 (pruned first), so a malformed legacy record can't outlive
- * a valid newer one. Values are read only when the group is actually over cap.
- * @param {chrome.storage.StorageArea} local
+ * Pick the excess keys of one prefix group, oldest first. Missing or invalid
+ * timestamps sort as zero so malformed records go before valid ones.
  * @param {string[]} keys - the keys in this prefix group.
- * @returns {Promise<void>}
+ * @param {object} all - values for these keys, possibly from the fallback snapshot.
+ * @returns {string[]}
  */
-async function prunePrefix(local, keys) {
-  if (keys.length <= CACHE_MAX_ENTRIES) return;
-  const all = await local.get(keys);
+function oldestKeys(keys, all) {
   const sorted = keys
-    .map((k) => ({ k, at: (all[k] && all[k].fetchedAt) || 0 }))
+    .map((k) => ({ k, at: Number.isFinite(all[k]?.fetchedAt) ? all[k].fetchedAt : 0 }))
     .sort((a, b) => a.at - b.at);
-  const remove = sorted.slice(0, keys.length - CACHE_MAX_ENTRIES).map((x) => x.k);
-  if (remove.length) await local.remove(remove);
+  return sorted.slice(0, keys.length - CACHE_MAX_ENTRIES).map((x) => x.k);
 }
