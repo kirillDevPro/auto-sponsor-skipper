@@ -57,5 +57,85 @@ ok(fetchCount === 1, "second call served from cache (no refetch)");
 const rb = await sendMessage({ type: "GET_SEGMENTS", videoId: "x" });
 ok(rb && rb.ok === false && rb.error === "bad videoId", "bad videoId rejected synchronously");
 
+const request = { type: "GET_SEGMENTS", videoId: "5GKIUKsrnKo" };
+const key = "sbseg_" + request.videoId;
+const local = chrome.storage.local;
+const read = local.get, write = local.set;
+let reads = 0;
+const writes = [];
+local.get = async (k) => {
+  if (k === key) reads++;
+  return read(k);
+};
+local.set = async (obj) => {
+  writes.push(obj[key]?.status);
+  return write(obj);
+};
+
+// Two tabs can observe different snapshots if they race the cache read.
+// Coalesce the entire round-trip, including a warm hit.
+delete store[key];
+const burst = () => Promise.all(Array.from({ length: 50 }, () => sendMessage(request)));
+const cold = await burst();
+ok(cold.every((r) => r.ok && r.status === "found" && r.segments.length === 1),
+   "50 cold callers all receive segments");
+ok(reads === 1 && fetchCount === 2 && writes.length === 1,
+   "50 cold callers share one storage read, one fetch and one write");
+reads = 0;
+const warm = await burst();
+ok(warm.every((r) => r.ok && r.status === "found") && reads === 1 && fetchCount === 2,
+   "50 warm callers share one new read and no fetch");
+
+// Segments can still be used in the active tab when the local cache fails.
+local.get = async () => { throw new Error("storage read failed"); };
+const unreadable = await sendMessage(request);
+ok(unreadable.ok && unreadable.status === "found" && fetchCount === 3,
+   "an unreadable cache does not disable a network lookup");
+local.get = read;
+delete store[key];
+writes.length = 0;
+local.set = async (obj) => {
+  writes.push(obj[key].status);
+  throw new Error("storage full");
+};
+const full = await sendMessage(request);
+ok(full.ok && full.status === "found" && full.segments.length === 1,
+   "failed cache write preserves the API result");
+ok(writes.join() === "found", "failed write never triggers a second write with error status");
+
+const realFetch = globalThis.fetch;
+globalThis.fetch = async () => { throw new Error("offline"); };
+const offline = await sendMessage(request);
+ok(offline.ok && offline.status === "error" && !offline.segments.length,
+   "network failure remains retryable even if its cache write also fails");
+local.set = write;
+
+// The backoff TTL starts when the failed request ends. A slow connection
+// must not shorten it, and an expired error must allow the next request.
+const now = Date.now;
+let clock = now();
+let attempts = 0;
+Date.now = () => clock;
+try {
+  globalThis.fetch = async () => {
+    attempts++;
+    clock += 7000;
+    throw new Error("slow failure");
+  };
+  const failed = await sendMessage(request);
+  ok(failed.status === "error" && store[key]?.fetchedAt === clock, "failure timestamp is the completion time");
+  clock += 29000;
+  const backoff = await sendMessage(request);
+  ok(backoff.status === "error" && attempts === 1, "full 30-second backoff is respected");
+  clock += 1001;
+  globalThis.fetch = realFetch;
+  const retry = await sendMessage(request);
+  ok(retry.ok && retry.status === "found" && store[key].status === "found",
+     "in-flight request released and error refreshed after TTL");
+} finally {
+  globalThis.fetch = realFetch;
+  Date.now = now;
+}
+
 console.log(fails ? "FAILED" : "OK");
 process.exit(fails ? 1 : 0);

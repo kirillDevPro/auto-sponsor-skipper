@@ -8,7 +8,7 @@
  * self-heals without the user having to navigate or reload.
  *
  * `inFlight` coalesces concurrent requests for the same videoId (e.g. two tabs
- * on the same video) into a single outbound fetch. It is a pure optimization,
+ * on the same video) starting with the cache lookup. It is a pure optimization,
  * NOT durable state: if the worker is suspended mid-flight the map is lost and
  * the next request simply refetches, so the worker stays effectively stateless.
  */
@@ -16,34 +16,48 @@
 import { getCached, setCached } from "./cache.js";
 import { fetchSegments } from "./sponsorBlockApi.js";
 
-/** videoId -> in-flight Promise, deduplicating concurrent fetches. */
+/** videoId -> in-flight Promise, deduplicating concurrent reads and fetches. */
 const inFlight = new Map();
 
 /**
+ * A storage failure never changes the result of a network request. In
+ * particular, do not overwrite a successful response with a cached error.
  * @param {string} videoId
  * @returns {Promise<{ status: "found"|"empty"|"error", segments: object[] }>}
  */
-export async function getSegments(videoId) {
-  const now = Date.now();
+async function loadSegments(videoId) {
+  try {
+    const cached = await getCached(videoId, Date.now());
+    if (cached) return { status: cached.status, segments: cached.segments };
+  } catch (error) {
+    console.debug("[AutoSponsorSkipper] cache read error", error);
+  }
 
-  const cached = await getCached(videoId, now);
-  if (cached) return { status: cached.status, segments: cached.segments };
+  let result;
+  try {
+    result = await fetchSegments(videoId);
+  } catch {
+    result = { status: "error", segments: [] };
+  }
 
-  if (inFlight.has(videoId)) return inFlight.get(videoId);
+  try {
+    await setCached(videoId, result.status, result.segments, Date.now());
+  } catch (error) {
+    console.debug("[AutoSponsorSkipper] cache write error", error);
+  }
+  return result;
+}
 
-  const promise = (async () => {
-    try {
-      const { status, segments } = await fetchSegments(videoId);
-      await setCached(videoId, status, segments, now);
-      return { status, segments };
-    } catch (_err) {
-      await setCached(videoId, "error", [], now);
-      return { status: "error", segments: [] };
-    } finally {
-      inFlight.delete(videoId);
-    }
-  })();
-
-  inFlight.set(videoId, promise);
-  return promise;
+/**
+ * Share a single lookup until it settles. A late cache miss from another
+ * caller cannot start a second request after the first has already finished.
+ * @param {string} videoId
+ * @returns {ReturnType<typeof loadSegments>}
+ */
+export function getSegments(videoId) {
+  if (!inFlight.has(videoId)) {
+    const request = loadSegments(videoId).finally(() => inFlight.delete(videoId));
+    inFlight.set(videoId, request);
+  }
+  return inFlight.get(videoId);
 }
