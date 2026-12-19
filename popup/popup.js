@@ -31,6 +31,7 @@ let currentVideoId = null; // active tab's watch videoId, or null off a watch pa
 let lastStatusEntry;       // last read sbseg_ cache entry (undefined until first read)
 let lastWhitelisted;       // undefined until first read, null after a missing/removed decision
 let cacheVersion = 0;
+let refreshId = 0;
 let refreshFailed = false;
 
 /**
@@ -69,12 +70,17 @@ function paintStatus() {
     statusEl.hidden = true;
     return;
   }
-  const entry = refreshFailed ? { status: "error" } : freshOrNull(lastStatusEntry);
+  const expired = !!lastStatusEntry && !freshOrNull(lastStatusEntry);
+  if (expired) lastStatusEntry = null;
+  const entry = refreshFailed ? { status: "error" } : lastStatusEntry;
   const view = statusView(entry, settings, lastWhitelisted);
   let text = t(lang, view.key);
   if (view.count !== null) text += " " + view.count;
   statusEl.textContent = text;
   statusEl.hidden = false;
+  // A user action can repaint a popup that has outlived its cache entry.
+  // Clearing it first makes this a single on-demand refresh, never a poll.
+  if (expired) requestRefresh();
 }
 
 /**
@@ -83,9 +89,9 @@ function paintStatus() {
  * failed. Such a popup-only reply never reached the open player.
  */
 function requestRefresh() {
-  const version = cacheVersion;
+  const request = ++refreshId;
   const fail = () => {
-    if (version !== cacheVersion) return;
+    if (request !== refreshId) return;
     refreshFailed = true;
     paintStatus();
   };
@@ -94,7 +100,7 @@ function requestRefresh() {
     chrome.runtime.sendMessage({ type: MSG_GET_SEGMENTS, videoId: currentVideoId }, async (response) => {
       clearTimeout(timer);
       const error = chrome.runtime.lastError;
-      if (version !== cacheVersion) return;
+      if (request !== refreshId) return;
       if (error || !response?.ok || response.videoId !== currentVideoId || response.status === "error") {
         fail();
         return;
@@ -102,8 +108,9 @@ function requestRefresh() {
       // The reply can precede onChanged, or the worker can hit a warm cache.
       try {
         const key = cacheKey(currentVideoId);
+        const readVersion = cacheVersion;
         const obj = await chrome.storage.local.get(key);
-        if (version !== cacheVersion) return;
+        if (readVersion !== cacheVersion) { fail(); return; }
         lastStatusEntry = freshOrNull(obj[key]);
         refreshFailed = !lastStatusEntry;
         paintStatus();
@@ -133,15 +140,20 @@ async function refreshStatus() {
   const segK = cacheKey(currentVideoId);
   const wlK = wlKey(currentVideoId);
   try {
-    const obj = await chrome.storage.local.get([segK, wlK]);
+    // A worker refresh only recovers the segment key. Independently retry
+    // the decision on a read failure, respecting any newer onChanged event.
+    const obj = await chrome.storage.local.get([segK, wlK]).catch(() =>
+      lastWhitelisted === undefined ? chrome.storage.local.get(wlK) : {}
+    );
     // Either key may already have changed independently, including a removal.
     if (lastStatusEntry === undefined) lastStatusEntry = freshOrNull(obj[segK]);
     if (lastWhitelisted === undefined) lastWhitelisted = whitelistedOf(obj[wlK], currentVideoId);
   } catch {
     refreshFailed = !lastStatusEntry;
   }
+  const missing = !lastStatusEntry;
   paintStatus();
-  if (!lastStatusEntry) requestRefresh();
+  if (missing) requestRefresh();
 }
 
 /**
@@ -183,6 +195,9 @@ async function init() {
       cacheVersion++;
       refreshFailed = false;
       lastStatusEntry = freshOrNull(changes[cacheKey(currentVideoId)].newValue || null);
+      // Only a usable update answers an outstanding request. A removal
+      // invalidates old snapshots but cannot hide a later transport failure.
+      if (lastStatusEntry) refreshId++;
       paintStatus();
     }
     // Recompute the recorded whitelist decision when it changes for this video
