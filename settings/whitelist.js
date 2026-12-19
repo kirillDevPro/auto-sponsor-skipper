@@ -12,6 +12,7 @@
 import { WHITELIST_KEY } from "../shared/categories.js";
 import { observeLocal, updateWhitelist } from "../shared/settingsStore.js";
 import { t } from "../shared/i18n.js";
+import { saveChange } from "../shared/saveFeedback.js";
 
 // Mirrored in content/channel.js for the classic scripts. See tests/whitelist.test.mjs.
 /** Decode one stored ID. Only handles are case-insensitive. */
@@ -100,9 +101,9 @@ export function initWhitelist(lang) {
       btn.className = "secondary";
       btn.textContent = t(lang, "settings_remove");
       btn.setAttribute("aria-label", btn.textContent + " " + ch);
-      btn.addEventListener("click", async () => {
-        await updateWhitelist((l) => l.filter((x) => x !== ch));
-      });
+      btn.addEventListener("click", () =>
+        saveChange(() => updateWhitelist((items) => items.filter((item) => item !== ch)))
+      );
       li.append(span, btn);
       listEl.append(li);
     }
@@ -122,8 +123,10 @@ export function initWhitelist(lang) {
       return;
     }
     inputEl.setCustomValidity("");
-    await updateWhitelist((l) => (l.some((item) => channelKey(item) === ch) ? l : [...l, ch]));
-    if (inputEl.value === raw) inputEl.value = "";
+    const saved = await saveChange(() => updateWhitelist((items) =>
+      items.some((item) => channelKey(item) === ch) ? items : [...items, ch]
+    ));
+    if (saved && inputEl.value === raw) inputEl.value = "";
   }
 
   addEl.addEventListener("click", add);

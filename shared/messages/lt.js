@@ -65,6 +65,7 @@ export default {
   settings_stats_time: "Sutaupyta laiko",
   settings_stats_reset: "Atstatyti statistiką",
   settings_saved: "Išsaugota",
+  settings_save_failed: "Nepavyko išsaugoti pakeitimų.",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "Praleista",

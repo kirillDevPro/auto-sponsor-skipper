@@ -66,6 +66,7 @@ export default {
   settings_stats_time: "Säästetud aeg",
   settings_stats_reset: "Lähtesta statistika",
   settings_saved: "Salvestatud",
+  settings_save_failed: "Muudatusi ei salvestatud.",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "Vahele jäetud",

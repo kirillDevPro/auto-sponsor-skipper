@@ -65,6 +65,7 @@ export default {
   settings_stats_time: "الوقت الموفَّر",
   settings_stats_reset: "إعادة تعيين الإحصائيات",
   settings_saved: "تم الحفظ",
+  settings_save_failed: "تعذّر حفظ التغييرات.",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "تم التخطي",

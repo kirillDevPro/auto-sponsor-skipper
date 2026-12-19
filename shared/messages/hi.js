@@ -65,6 +65,7 @@ export default {
   settings_stats_time: "बचाया गया समय",
   settings_stats_reset: "आंकड़े रीसेट करें",
   settings_saved: "सहेजा गया",
+  settings_save_failed: "बदलाव सेव नहीं हो पाए।",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "स्किप किया",

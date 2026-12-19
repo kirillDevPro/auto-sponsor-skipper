@@ -66,6 +66,7 @@ export default {
   settings_stats_time: "Спестено време",
   settings_stats_reset: "Нулиране на статистиките",
   settings_saved: "Запазено",
+  settings_save_failed: "Промените не бяха запазени.",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "Прескочено",

@@ -67,6 +67,20 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+#save-error {
+  position: fixed;
+  inset: auto 16px 16px;
+  z-index: 1;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 10px 16px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  color: var(--md-sys-color-error);
+  background-color: var(--md-sys-color-surface-container-high);
+  box-shadow: var(--md-sys-elevation-2);
+  pointer-events: none;
+}
+
 /* === CONTAINER CARD === */
 main {
   overflow-wrap: anywhere;

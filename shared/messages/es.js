@@ -66,6 +66,7 @@ export default {
   settings_stats_time: "Tiempo ahorrado",
   settings_stats_reset: "Restablecer estadísticas",
   settings_saved: "Guardado",
+  settings_save_failed: "No se guardaron los cambios.",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "Saltado",

@@ -66,6 +66,7 @@ export default {
   settings_stats_time: "Ušetřený čas",
   settings_stats_reset: "Resetovat statistiky",
   settings_saved: "Uloženo",
+  settings_save_failed: "Změny se nepodařilo uložit.",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "Přeskočeno",

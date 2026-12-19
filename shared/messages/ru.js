@@ -54,6 +54,7 @@ export default {
   settings_stats_time: "Сэкономлено времени",
   settings_stats_reset: "Сбросить статистику",
   settings_saved: "Сохранено",
+  settings_save_failed: "Не удалось сохранить изменения.",
 
   notice_skipped: "Пропущено",
   notice_undo: "Отменить",

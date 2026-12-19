@@ -6,6 +6,7 @@
 import { CATEGORIES } from "./categories.js";
 import { t } from "./i18n.js";
 import { updateSettings } from "./settingsStore.js";
+import { saveChange } from "./saveFeedback.js";
 
 /**
  * Build category controls and bind each checkbox once. The returned function
@@ -30,15 +31,14 @@ export function initCheckboxes(container, language, toggles, onSaved) {
       // Another page can write and repaint this input before we get the lock.
       const checked = input.checked;
       pending++;
-      try {
-        await updateSettings((settings) => { owner(settings)[key] = checked; });
+      const saved = await saveChange(() => updateSettings((settings) => {
+        owner(settings)[key] = checked;
+      }));
+      if (saved) {
         confirmed = checked;
         onSaved?.();
-      } catch (error) {
-        console.warn("[AutoSponsorSkipper] setting not saved", error);
-      } finally {
-        if (--pending === 0) input.checked = confirmed;
       }
+      if (--pending === 0) input.checked = confirmed;
     });
   }
 

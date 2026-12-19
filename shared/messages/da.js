@@ -65,6 +65,7 @@ export default {
   settings_stats_time: "Tid sparet",
   settings_stats_reset: "Nulstil statistikker",
   settings_saved: "Gemt",
+  settings_save_failed: "Ændringerne blev ikke gemt.",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "Sprunget over",

@@ -70,6 +70,11 @@ body {
   gap: 8px;
 }
 
+#save-error {
+  margin: 0;
+  color: var(--md-sys-color-error);
+}
+
 /* === HEADER === */
 header {
   display: flex;

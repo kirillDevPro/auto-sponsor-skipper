@@ -66,6 +66,7 @@ export default {
   settings_stats_time: "Tid spart",
   settings_stats_reset: "Tilbakestill statistikk",
   settings_saved: "Lagret",
+  settings_save_failed: "Kunne ikke lagre endringene.",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "Hoppet over",

@@ -65,6 +65,7 @@ export default {
   settings_stats_time: "Zaoszczędzony czas",
   settings_stats_reset: "Resetuj statystyki",
   settings_saved: "Zapisano",
+  settings_save_failed: "Nie udało się zapisać zmian.",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "Pominięto",

@@ -20,6 +20,8 @@ function harness() {
       set id(value) { this.name = value; nodes[value] = this; }, get id() { return this.name; },
       addEventListener(type, fn) { events[type] = fn; },
       dispatch(type) { return events[type]?.({ target: this }); },
+      setCustomValidity(message) { this.validationMessage = message; },
+      reportValidity() {},
       append() {}
     };
   }
@@ -99,10 +101,37 @@ for (const page of ["options", "popup"]) {
   ok(!h.nodes.enabled.checked, page + ": a late storage read cannot restore the first toggle");
   ok(!reads, page + ": explicit-language toggle needs no local re-read");
   chrome.storage.local.get = original;
+  if (page === "options") {
+    const min = h.nodes["min-length"];
+    document.activeElement = min;
+    min.value = "1e2";
+    await min.dispatch("change");
+    ok(h.stored.settings.minSegmentLength === 100, "number input honors exponent notation");
+    await h.sync.set({ settings: { ...h.stored.settings, minSegmentLength: 25 } });
+    ok(min.value === "100", "an external edit leaves a focused number field alone");
+    document.activeElement = null;
+    min.dispatch("blur");
+    ok(min.value === "25", "a number field reflects external changes on blur");
+  }
   h.sync.set = async () => { throw new Error("quota"); };
   h.nodes["cat-intro"].checked = true;
   await h.nodes["cat-intro"].dispatch("change");
   ok(!h.nodes["cat-intro"].checked, page + ": rejected write restores the confirmed state");
+  ok(h.nodes["save-error"]?.hidden === false, page + ": storage failure is visible");
+  if (page === "options") {
+    const min = h.nodes["min-length"];
+    min.value = "7";
+    const picker = h.nodes["ui-language"];
+    picker.value = "ru";
+    const wl = h.nodes["wl-input"];
+    wl.value = "@owner";
+    chrome.storage.local.set = async () => { throw new Error("quota"); };
+    const results = await Promise.allSettled([min.dispatch("change"), picker.dispatch("change"),
+      h.nodes["wl-add"].dispatch("click"), h.nodes["stat-reset"].dispatch("click")]);
+    ok(results.every((r) => r.status === "fulfilled"), "failed form writes never escape as unhandled rejections");
+    ok(min.value === "25" && picker.value === "pl", "failed length and language writes restore confirmed values");
+    ok(wl.value === "@owner", "failed channel add preserves the input for retry");
+  }
 }
 
 // Startup must observe changes even while an unrelated read is pending.

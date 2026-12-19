@@ -65,6 +65,7 @@ export default {
   settings_stats_time: "節約した時間",
   settings_stats_reset: "統計をリセット",
   settings_saved: "保存しました",
+  settings_save_failed: "変更を保存できませんでした。",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "スキップしました",

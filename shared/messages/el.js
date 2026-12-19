@@ -65,6 +65,7 @@ export default {
   settings_stats_time: "Εξοικονομημένος χρόνος",
   settings_stats_reset: "Επαναφορά στατιστικών",
   settings_saved: "Αποθηκεύτηκε",
+  settings_save_failed: "Οι αλλαγές δεν αποθηκεύτηκαν.",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "Παραλείφθηκε",

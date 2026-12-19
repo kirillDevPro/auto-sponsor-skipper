@@ -65,6 +65,7 @@ export default {
   settings_stats_time: "Timp economisit",
   settings_stats_reset: "Resetează statisticile",
   settings_saved: "Salvat",
+  settings_save_failed: "Modificările nu au fost salvate.",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "Omis",

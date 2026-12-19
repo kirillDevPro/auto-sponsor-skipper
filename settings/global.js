@@ -11,6 +11,7 @@
 
 import { SETTINGS_KEY } from "../shared/categories.js";
 import { initCheckboxes } from "../shared/settingsControls.js";
+import { saveChange } from "../shared/saveFeedback.js";
 import { LANGUAGES } from "../shared/languages.js";
 import { chooseLanguage, mergeSettings, updateSettings } from "../shared/settingsStore.js";
 
@@ -42,6 +43,8 @@ export function initGlobal(settings) {
   const noticeEl = document.getElementById("show-skip-notice");
   const minEl = document.getElementById("min-length");
   const catsEl = document.getElementById("categories");
+  let language = settings.language;
+  let pendingLength = 0;
 
   const syncCheckboxes = initCheckboxes(catsEl, settings.language, {
     enabled: enabledEl, showTimelineMarkers: markersEl, showSkipNotice: noticeEl
@@ -50,7 +53,7 @@ export function initGlobal(settings) {
   /** Only the number field can contain uncommitted keystrokes. */
   function syncControls() {
     syncCheckboxes(settings);
-    if (document.activeElement !== minEl) minEl.value = String(settings.minSegmentLength || 0);
+    if (!pendingLength && document.activeElement !== minEl) minEl.value = String(settings.minSegmentLength);
   }
 
   // Language selector: populate from the shipped languages (endonym labels),
@@ -65,19 +68,24 @@ export function initGlobal(settings) {
   langEl.addEventListener("change", async () => {
     // chooseLanguage, not updateSettings: this is the call that records an
     // explicit choice, which from here on outranks the browser-locale hint.
-    await chooseLanguage(langEl.value);
-    flashSaved();
+    const choice = langEl.value;
+    if (await saveChange(() => chooseLanguage(choice))) flashSaved();
+    else if (langEl.value === choice) langEl.value = language;
   });
 
   syncControls();
   minEl.addEventListener("change", async () => {
-    let v = parseInt(minEl.value, 10);
-    if (!Number.isFinite(v) || v < 0) v = 0;
-    minEl.value = String(v);
-    await updateSettings((s) => {
-      s.minSegmentLength = v;
-    });
-    flashSaved();
+    const number = Number(minEl.value);
+    const seconds = Number.isFinite(number) ? Math.max(0, Math.trunc(number)) : 0;
+    minEl.value = String(seconds);
+    pendingLength++;
+    const saved = await saveChange(() => updateSettings((s) => { s.minSegmentLength = seconds; }));
+    pendingLength--;
+    if (saved) flashSaved();
+    else if (!pendingLength && minEl.value === String(seconds)) minEl.value = String(settings.minSegmentLength);
+  });
+  minEl.addEventListener("blur", () => {
+    if (!pendingLength) minEl.value = String(settings.minSegmentLength);
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -87,5 +95,5 @@ export function initGlobal(settings) {
     }
   });
 
-  return (lang) => { langEl.value = lang; };
+  return (lang) => { language = lang; langEl.value = lang; };
 }

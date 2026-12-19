@@ -65,6 +65,7 @@ export default {
   settings_stats_time: "زمان ذخیره‌شده",
   settings_stats_reset: "بازنشانی آمار",
   settings_saved: "ذخیره شد",
+  settings_save_failed: "تغییرات ذخیره نشد.",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "رد شد",

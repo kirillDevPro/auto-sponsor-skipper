@@ -65,6 +65,7 @@ export default {
   settings_stats_time: "Säästetty aika",
   settings_stats_reset: "Nollaa tilastot",
   settings_saved: "Tallennettu",
+  settings_save_failed: "Muutoksia ei voitu tallentaa.",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "Ohitettu",

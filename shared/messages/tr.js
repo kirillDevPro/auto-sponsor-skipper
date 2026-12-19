@@ -65,6 +65,7 @@ export default {
   settings_stats_time: "Kazanılan süre",
   settings_stats_reset: "İstatistikleri sıfırla",
   settings_saved: "Kaydedildi",
+  settings_save_failed: "Değişiklikler kaydedilemedi.",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "Atlandı",

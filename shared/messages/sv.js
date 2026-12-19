@@ -66,6 +66,7 @@ export default {
   settings_stats_time: "Sparad tid",
   settings_stats_reset: "Återställ statistik",
   settings_saved: "Sparat",
+  settings_save_failed: "Ändringarna kunde inte sparas.",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "Hoppade över",

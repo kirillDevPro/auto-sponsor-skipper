@@ -65,6 +65,7 @@ export default {
   settings_stats_time: "节省时间",
   settings_stats_reset: "重置统计",
   settings_saved: "已保存",
+  settings_save_failed: "无法保存更改。",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "已跳过",

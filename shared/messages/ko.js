@@ -65,6 +65,7 @@ export default {
   settings_stats_time: "절약한 시간",
   settings_stats_reset: "통계 초기화",
   settings_saved: "저장됨",
+  settings_save_failed: "변경사항을 저장하지 못했습니다.",
 
   // Skip notice (content overlay shown over the player after a skip).
   notice_skipped: "건너뜀",
