@@ -10,3 +10,8 @@
 
 /** Request type: content/popup → SW, "fetch skip segments for this videoId". */
 export const MSG_GET_SEGMENTS = "GET_SEGMENTS";
+
+/** Accept only a YouTube video ID. Mirrored by the classic navigation parser. */
+export function isVideoId(value) {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{11}$/.test(value);
+}

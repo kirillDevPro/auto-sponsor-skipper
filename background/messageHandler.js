@@ -9,7 +9,7 @@
  */
 
 import { getSegments } from "./segmentService.js";
-import { MSG_GET_SEGMENTS } from "../shared/messaging.js";
+import { isVideoId, MSG_GET_SEGMENTS } from "../shared/messaging.js";
 
 /** Register the GET_SEGMENTS handler. Call once at service-worker startup. */
 export function registerMessageHandler() {
@@ -17,7 +17,7 @@ export function registerMessageHandler() {
     if (!msg || msg.type !== MSG_GET_SEGMENTS) return; // not ours
 
     const videoId = msg.videoId;
-    if (typeof videoId !== "string" || videoId.length < 6) {
+    if (!isVideoId(videoId)) {
       sendResponse({ ok: false, videoId, error: "bad videoId" });
       return; // synchronous response; channel already answered
     }

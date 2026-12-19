@@ -30,15 +30,13 @@
       try {
         chrome.runtime.sendMessage(msg, (resp) => {
           clearTimeout(timer);
-          if (chrome.runtime.lastError) {
-            done({ ok: false, error: chrome.runtime.lastError.message });
-            return;
+          try {
+            const error = chrome.runtime.lastError;
+            if (error) done({ ok: false, error: error.message });
+            else done(resp ?? { ok: false, error: "no response" });
+          } catch {
+            done({ ok: false, error: "context invalidated" });
           }
-          if (resp === undefined) {
-            done({ ok: false, error: "no response" });
-            return;
-          }
-          done(resp);
         });
       } catch (e) {
         clearTimeout(timer);
@@ -50,22 +48,20 @@
   /**
    * Request segments for a video, retrying transport failures with backoff.
    * @param {string} videoId
-   * @param {{attempts?: number}} [opts]
+   * @param {{attempts?: number, isCurrent?: () => boolean}} [opts]
    * @returns {Promise<{ok:boolean, status?:string, segments?:object[], error?:string}>}
    */
-  NS.getSegments = async function (videoId, { attempts = 4 } = {}) {
-    // An orphaned content script (extension reloaded/updated) can't reach the SW;
-    // skip the futile retries and let the caller treat it as a transient failure.
-    if (!NS.contextAlive()) return { ok: false, error: "context invalidated", segments: [] };
+  NS.getSegments = async function (videoId, { attempts = 4, isCurrent = () => true } = {}) {
     let delay = 300;
     for (let i = 0; i < attempts; i++) {
+      if (!isCurrent() || !NS.contextAlive()) break;
       const resp = await sendOnce({ type: NS.MSG.GET_SEGMENTS, videoId });
-      if (resp && resp.ok) return resp;
-      // A permanent rejection (bad input) is not worth retrying.
-      if (resp && resp.ok === false && resp.error === "bad videoId") return resp;
+      if (resp.ok || resp.error === "bad videoId" || resp.error === "context invalidated") return resp;
+      if (i + 1 >= attempts || !isCurrent() || !NS.contextAlive()) break;
       await new Promise((r) => setTimeout(r, delay));
       delay = Math.min(delay * 2, 3000);
     }
-    return { ok: false, error: "service worker unreachable", segments: [] };
+    const error = NS.contextAlive() ? "service worker unreachable" : "context invalidated";
+    return { ok: false, error, segments: [] };
   };
 })();

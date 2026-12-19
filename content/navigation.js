@@ -16,7 +16,8 @@
   function parseVideoId() {
     if (location.pathname !== "/watch") return null;
     const v = new URLSearchParams(location.search).get("v");
-    return v && v.length >= 6 ? v : null;
+    // Keep in sync with shared/messaging.js isVideoId (tests/messaging.test.mjs).
+    return v && /^[A-Za-z0-9_-]{11}$/.test(v) ? v : null;
   }
 
   let currentId = null;

@@ -96,7 +96,7 @@
     NS.log("video", videoId, attempt ? "(retry " + attempt + ")" : "");
     try {
       let [resp, video, whitelist] = await Promise.all([
-        NS.getSegments(videoId),
+        NS.getSegments(videoId, { isCurrent: () => myToken === token }),
         NS.videoTarget.waitFor(),
         NS.settings.whitelist()
       ]);
@@ -127,12 +127,12 @@
       // Transient failure — either a fetch error, or the service worker was
       // unreachable after swClient exhausted its fast retries. Self-heal on a
       // slower schedule without needing a navigation/reload.
-      const transientFailure =
-        resp && ((resp.ok && resp.status === "error") || resp.ok === false);
-      if (transientFailure && attempt < MAX_RETRIES) {
+      const transientFailure = resp && (resp.status === "error" ||
+        (resp.ok === false && resp.error !== "bad videoId" && resp.error !== "context invalidated"));
+      if (transientFailure && attempt < MAX_RETRIES && NS.contextAlive()) {
         const delay = 45000 * (attempt + 1);
         setTimeout(() => {
-          if (token === myToken) onVideo(videoId, attempt + 1);
+          if (token === myToken && NS.contextAlive()) onVideo(videoId, attempt + 1);
         }, delay);
       }
     } catch (err) {

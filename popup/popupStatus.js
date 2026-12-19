@@ -12,6 +12,7 @@
  */
 
 import { filterActive } from "../shared/segmentFilter.js";
+import { isVideoId } from "../shared/messaging.js";
 
 /**
  * Extract the YouTube watch videoId from a tab URL, or null when the URL is not
@@ -27,9 +28,9 @@ export function watchVideoIdFromUrl(url) {
   } catch {
     return null;
   }
-  if (u.hostname !== "www.youtube.com" || u.pathname !== "/watch") return null;
+  if (u.protocol !== "https:" || u.hostname !== "www.youtube.com" || u.pathname !== "/watch") return null;
   const v = u.searchParams.get("v");
-  return v && v.length >= 6 ? v : null;
+  return isVideoId(v) ? v : null;
 }
 
 /**

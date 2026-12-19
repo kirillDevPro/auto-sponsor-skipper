@@ -46,12 +46,17 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
   NS.timelineMarkers = { render() {}, clear() {}, reapply() {} };
   NS.skipNotice = { clear() {} };
   let onVideo = null;
-  NS.navigation = { start: (cb) => { onVideo = cb; }, currentVideoId: () => null };
+  let current = null;
+  NS.navigation = { start: (cb) => { onVideo = cb; }, currentVideoId: () => current };
 
-  new Function("self", readFileSync(new URL("../content/content.js", import.meta.url), "utf8"))(self);
+  const timers = new Map();
+  const schedule = (fn, delay) => { timers.set(fn, delay); return fn; };
+  new Function("self", "setTimeout", "clearTimeout", readFileSync(new URL("../content/content.js", import.meta.url), "utf8"))(
+    self, schedule, (fn) => timers.delete(fn)
+  );
   return {
-    store, setCalls, removeCalls,
-    run: (id) => onVideo(id),
+    NS, store, setCalls, removeCalls, timers,
+    run: (id) => { current = id; return onVideo(id); },
     ready: tick,
     setRejectSet: (v) => { rejectSet = v; } // toggle set-rejection between runs
   };
@@ -134,6 +139,30 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
   await c.run("VIDEOhhhhhh"); // same-video re-eval: clear block skipped; the re-stamp rejects
   await tick();
   ok(!("sbwl_VIDEOhhhhhh" in c.store), "a failed same-video re-stamp drops the record (popup -> checking)");
+}
+
+// 9. Slow retries are bounded, navigation-scoped and for transient errors only.
+{
+  const c = makeContent();
+  await c.ready();
+  const videoId = "VIDEOiiiiii";
+  for (const error of ["bad videoId", "context invalidated"]) {
+    c.NS.getSegments = async () => ({ ok: false, error });
+    await c.run(videoId);
+    ok(c.timers.size === 0, "no slow retry for " + error);
+  }
+  const calls = [];
+  c.NS.getSegments = async (_id, options) => {
+    calls.push(options);
+    return { ok: true, status: "error", segments: [] };
+  };
+  await c.run(videoId);
+  ok(c.timers.size === 1 && [...c.timers.values()][0] === 45000, "retry after API error TTL");
+  const [retry] = c.timers.keys();
+  await c.run(null);
+  retry();
+  await tick();
+  ok(calls.length === 1 && !calls[0].isCurrent(), "leaving a video invalidates fast and slow retries");
 }
 
 console.log(fails ? "FAILED" : "OK");
