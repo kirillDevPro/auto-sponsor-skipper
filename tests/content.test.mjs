@@ -254,8 +254,8 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
      "whitelist failure suspends enforcement through remount and clears the old stamp");
 }
 
-// 14. A new list and cache entry can both land during the initial request.
-{
+// 14. A new list and cache entry can land in either order during the request.
+for (const cacheFirst of [true, false]) {
   const c = makeContent({ channel: "@fresh" });
   await c.ready();
   const draws = [];
@@ -264,14 +264,16 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
   const id = "VIDEOoooooo";
   c.NS.getSegments = () => new Promise((resolve) => { release = resolve; });
   const pending = c.run(id);
-  c.NS.onWhitelistChanged(["@fresh"]);
+  if (!cacheFirst) c.NS.onWhitelistChanged(["@fresh"]);
   const update = { videoId: id, status: "found", fetchedAt: Date.now(),
     segments: [{ start: 5, end: 15, category: "sponsor" }] };
   c.NS.onSegmentCacheChanged(update);
+  if (cacheFirst) c.NS.onWhitelistChanged(["@fresh"]);
   release({ ok: true, status: "error", segments: [] });
   await pending;
   ok(draws.length === 1 && draws[0].segments[0]?.end === 15 && draws[0].whitelisted,
      "newer cache and whitelist updates beat both pending reads");
+  ok(c.setCalls.length === 1, "overlapping updates publish once, cache first = " + cacheFirst);
   ok(c.timers.size === 0, "superseded failure does not schedule another request");
   c.NS.onSegmentCacheChanged({ ...update, status: "error", segments: [] });
   c.NS.onSegmentCacheChanged({ ...update, fetchedAt: Date.now() + 100000, segments: [], status: "empty" });
@@ -309,6 +311,53 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
   c.NS.onWhitelistChanged([]);
   ok(!!bound && c.store.sbwl_VIDEOqqqqqq?.whitelisted === false, "list change restores playback immediately");
   ok(c.timers.size === 0, "list recovery cancels the outstanding retry");
+}
+
+// 17. Retry a failed stamp on the next edit, without repainting unchanged data.
+{
+  const c = makeContent({ channel: "@owner" });
+  await c.ready();
+  let draws = 0;
+  c.NS.timelineMarkers.render = () => { draws++; };
+  await c.run("VIDEOrrrrrr");
+  c.setRejectSet(true);
+  c.NS.onWhitelistChanged(["@owner"]);
+  await tick();
+  c.setRejectSet(false);
+  c.NS.onWhitelistChanged(["@owner", "@another"]);
+  ok(c.store.sbwl_VIDEOrrrrrr?.whitelisted && draws === 2, "an unchanged verdict recovers a missing stamp without redraw");
+}
+
+// 18. Two list failures have the same null value, but represent distinct events.
+{
+  const c = makeContent();
+  await c.ready();
+  c.NS.settings.whitelist = async () => { throw new Error("storage"); };
+  await c.run("VIDEOssssss");
+  let release;
+  c.NS.settings.whitelist = () => new Promise((resolve) => { release = resolve; });
+  const [retry] = c.timers.keys();
+  retry();
+  c.NS.onWhitelistChanged(null);
+  release([]);
+  await tick();
+  ok(!c.store.sbwl_VIDEOssssss, "a newer invalid list supersedes a pending retry even if both are null");
+}
+
+// 19. A write for B must not mask a failed replacement of A's old decision.
+{
+  const c = makeContent({ channel: "@owner" });
+  await c.ready();
+  await c.run("VIDEOtttttt");
+  const original = chrome.storage.local.set;
+  let rejectA;
+  chrome.storage.local.set = () => new Promise((_resolve, reject) => { rejectA = reject; });
+  c.NS.onWhitelistChanged(["@owner"]);
+  chrome.storage.local.set = original;
+  await c.run("VIDEOuuuuuu");
+  rejectA(new Error("delayed failure on A"));
+  await tick();
+  ok(!c.store.sbwl_VIDEOtttttt && !!c.store.sbwl_VIDEOuuuuuu, "a late failure invalidates only its own video's stamp");
 }
 
 console.log(fails ? "FAILED" : "OK");

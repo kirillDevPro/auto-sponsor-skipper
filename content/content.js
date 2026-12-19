@@ -15,27 +15,35 @@
   let watch = null;
   let playerWait = null;
   let retryTimer = null;
-  let stampVersion = 0;
+  const pendingStamps = new Map();
   const MAX_RETRIES = 3;
 
   /**
    * Publish the enforced decision only for a bound player. A failed write
    * invalidates its predecessor unless a newer decision already superseded it.
-   * @param {string} videoId
    * @param {boolean|null} whitelisted - null clears the decision.
    * @returns {Promise<void>}
    */
-  async function writeWlRecord(videoId, whitelisted) {
+  async function writeWlRecord(whitelisted) {
     if (!NS.contextAlive()) return;
-    const version = ++stampVersion;
+    const state = watch;
+    const { videoId } = state;
+    state.stampFailed = false;
     const key = NS.STORAGE.WL_PREFIX + videoId;
-    if (whitelisted !== null) {
+    if (whitelisted === null) {
+      pendingStamps.delete(key);
+    } else {
+      const stamp = { videoId, whitelisted, fetchedAt: Date.now() };
+      pendingStamps.set(key, stamp);
       try {
-        await chrome.storage.local.set({ [key]: { videoId, whitelisted, fetchedAt: Date.now() } });
+        await chrome.storage.local.set({ [key]: stamp });
         return;
       } catch (error) {
-        if (version !== stampVersion || !NS.contextAlive()) return;
+        if (pendingStamps.get(key) !== stamp || !NS.contextAlive()) return;
+        state.stampFailed = true;
         NS.log("wl-record write error", error);
+      } finally {
+        if (pendingStamps.get(key) === stamp) pendingStamps.delete(key);
       }
     }
     try {
@@ -46,24 +54,29 @@
   /**
    * Bind both consumers to the player present NOW. A previously observed
    * element may have been replaced while segments or settings were loading.
-   * @param {boolean} [force] - apply new data even if the player is unchanged.
+   * @param {boolean} [retryStamp] - allow a failed publication to recover on
+   *   a data change without hammering storage on the periodic player check.
    */
-  function bindPlayer(force = false) {
-    if (!watch || !watch.segments) return;
+  function bindPlayer(retryStamp = false) {
+    if (!watch || !watch.segments || watch.whitelist === undefined) return;
     // A missing list means a live storage read failed. Do not bind a player
     // until the list is known, even if a previous player was allowed to skip.
     const video = watch.whitelist ? NS.videoTarget.current() : null;
     const channel = video && watch.whitelist.length ? NS.channel.current() : null;
     const whitelisted = !!(channel && watch.whitelist.includes(channel));
     const previous = watch.video;
-    if (!force && previous === video && watch.whitelisted === whitelisted) return;
+    if (previous === video && watch.whitelisted === whitelisted && watch.applied === watch.segments) {
+      if (video && retryStamp && watch.stampFailed) writeWlRecord(whitelisted);
+      return;
+    }
     if (previous && previous !== video) NS.skipNotice.clear();
     watch.video = video;
     watch.whitelisted = whitelisted;
+    watch.applied = watch.segments;
     NS.skipEngine.apply(video, watch.segments, { whitelisted });
     NS.timelineMarkers.render(video, watch.segments, { whitelisted });
-    if (video) writeWlRecord(watch.videoId, whitelisted);
-    else if (previous) writeWlRecord(watch.videoId, null);
+    if (video) writeWlRecord(whitelisted);
+    else if (previous) writeWlRecord(null);
   }
 
   /**
@@ -88,18 +101,18 @@
       if (!videoId) return;
       watch = {
         videoId, video: null, segments: null, whitelist: undefined,
-        cacheVersion: 0, cacheSince: Date.now(), needsSegments: true
+        listVersion: 0, cacheVersion: 0, cacheSince: Date.now(), needsSegments: true
       };
-      writeWlRecord(videoId, null);
+      writeWlRecord(null);
     }
 
     const wait = new AbortController();
     playerWait = wait;
-    const { cacheVersion, whitelist: initialList } = watch;
+    const { cacheVersion, listVersion } = watch;
     try {
       const [resp, whitelist] = await Promise.all([
         attempt && !watch.needsSegments ? null : NS.getSegments(videoId, { isCurrent }),
-        initialList ?? NS.settings.whitelist().catch(() => null),
+        watch.whitelist ?? NS.settings.whitelist().catch(() => null),
         NS.videoTarget.waitFor(15000, wait.signal)
       ]);
       if (!isCurrent()) return;
@@ -107,7 +120,7 @@
       // Storage changes during the await supersede their earlier snapshots.
       const refreshed = cacheVersion !== watch.cacheVersion;
       if (!refreshed && resp) watch.segments = resp.ok ? resp.segments || [] : [];
-      if (watch.whitelist === initialList) watch.whitelist = whitelist;
+      if (watch.listVersion === listVersion) watch.whitelist = whitelist;
       bindPlayer(true);
 
       watch.needsSegments = !refreshed && !!resp && (resp.status === "error" ||
@@ -140,9 +153,10 @@
   // Apply the event's list immediately without another storage or worker trip.
   NS.onWhitelistChanged = (list) => {
     if (!watch) return;
+    watch.listVersion++;
     watch.whitelist = Array.isArray(list) ? list : null;
     if (watch.whitelist && !watch.needsSegments) clearTimeout(retryTimer);
-    bindPlayer();
+    bindPlayer(true);
   };
 
   /** Mirror shared/videoCache.js for local writes delivered to the classic tree. */
