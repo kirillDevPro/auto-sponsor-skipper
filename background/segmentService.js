@@ -26,10 +26,12 @@ const inFlight = new Map();
  * @returns {Promise<{ status: "found"|"empty"|"error", segments: object[] }>}
  */
 async function loadSegments(videoId) {
+  let readFailed = false;
   try {
     const cached = await getCached(videoId, Date.now());
     if (cached) return { status: cached.status, segments: cached.segments };
   } catch (error) {
+    readFailed = true;
     console.debug("[AutoSponsorSkipper] cache read error", error);
   }
 
@@ -38,6 +40,16 @@ async function loadSegments(videoId) {
     result = await fetchSegments(videoId);
   } catch {
     result = { status: "error", segments: [] };
+    if (readFailed) {
+      // We never established a cache miss. The API failure must not overwrite
+      // a working entry. Give storage one chance to recover while offline.
+      try {
+        const cached = await getCached(videoId, Date.now());
+        if (cached) return { status: cached.status, segments: cached.segments };
+      } catch {
+        return result;
+      }
+    }
   }
 
   try {

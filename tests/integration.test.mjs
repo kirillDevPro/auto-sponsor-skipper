@@ -110,6 +110,22 @@ ok(offline.ok && offline.status === "error" && !offline.segments.length,
    "network failure remains retryable even if its cache write also fails");
 local.set = write;
 
+// Never overwrite data we could not read with an error from an offline API.
+store[key] = { videoId: request.videoId, fetchedAt: Date.now(), status: "found", segments: r1.segments };
+local.get = async () => { throw new Error("storage still unavailable"); };
+const unavailable = await sendMessage(request);
+ok(unavailable.status === "error" && store[key].status === "found",
+   "a double outage preserves an unreadable but valid cache entry");
+local.get = async () => {
+  local.get = read;
+  throw new Error("transient read failure");
+};
+const recovered = await sendMessage(request);
+ok(recovered.status === "found" && recovered.segments.length === 1,
+   "cache recovery during an offline lookup serves the valid entry");
+ok((await sendMessage(request)).status === "found", "next caller still gets the original hit");
+delete store[key];
+
 // The backoff TTL starts when the failed request ends. A slow connection
 // must not shorten it, and an expired error must allow the next request.
 const now = Date.now;
