@@ -103,7 +103,10 @@
       if (!NS.contextAlive()) return [];
       try {
         const obj = await chrome.storage.local.get(NS.STORAGE.WHITELIST_KEY);
-        return obj[NS.STORAGE.WHITELIST_KEY] || [];
+        const list = obj[NS.STORAGE.WHITELIST_KEY];
+        if (list === undefined) return [];
+        if (!Array.isArray(list)) throw new Error("Invalid channel whitelist");
+        return list;
       } catch (e) {
         if (!NS.contextAlive()) return []; // context died mid-call → orphaned tab
         throw e; // genuine storage failure → let the caller fail closed
@@ -167,7 +170,14 @@
     // The whitelist lives in local storage; a change must re-evaluate the
     // current channel so whitelisting/un-whitelisting applies without a reload.
     if (area === "local" && changes[NS.STORAGE.WHITELIST_KEY]) {
-      if (typeof NS.onWhitelistChanged === "function") NS.onWhitelistChanged();
+      const list = changes[NS.STORAGE.WHITELIST_KEY].newValue;
+      NS.onWhitelistChanged?.(list === undefined ? [] : list);
+    }
+    // A popup or another tab can refresh this video's cached segments.
+    if (area === "local" && NS.onSegmentCacheChanged) {
+      const id = NS.navigation.currentVideoId();
+      const entry = id && changes[NS.STORAGE.CACHE_PREFIX + id]?.newValue;
+      if (entry) NS.onSegmentCacheChanged(entry);
     }
   });
 })();

@@ -10,7 +10,7 @@
  *
  * DEFAULTS, CATEGORY_COLORS, and STORAGE.LANG_HINT_KEY below deliberately
  * duplicate shared/categories.js; STORAGE.WL_PREFIX duplicates
- * shared/videoCache.js. The module tree can't be imported here, so keep all four
+ * shared/videoCache.js alongside CACHE_PREFIX. The module tree can't be imported here, so keep these
  * definitions in sync with their shared twins.
  */
 
@@ -27,6 +27,8 @@
     // Applies only until the user picks a language. Duplicate of
     // shared/categories.js LANG_HINT_KEY (the classic tree can't import it).
     LANG_HINT_KEY: "languageHint",     // chrome.storage.local
+    // The worker is the sole writer. An open video follows successful refreshes.
+    CACHE_PREFIX: "sbseg_",
     // Per-video whitelist-decision record { videoId, whitelisted, fetchedAt } the
     // popup reads for its status line. Duplicate of shared/videoCache.js WL_PREFIX
     // (the classic tree can't import it) — keep in sync.

@@ -254,5 +254,62 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
      "whitelist failure suspends enforcement through remount and clears the old stamp");
 }
 
+// 14. A new list and cache entry can both land during the initial request.
+{
+  const c = makeContent({ channel: "@fresh" });
+  await c.ready();
+  const draws = [];
+  c.NS.timelineMarkers.render = (video, segments, opts) => draws.push({ video, segments, ...opts });
+  let release;
+  const id = "VIDEOoooooo";
+  c.NS.getSegments = () => new Promise((resolve) => { release = resolve; });
+  const pending = c.run(id);
+  c.NS.onWhitelistChanged(["@fresh"]);
+  const update = { videoId: id, status: "found", fetchedAt: Date.now(),
+    segments: [{ start: 5, end: 15, category: "sponsor" }] };
+  c.NS.onSegmentCacheChanged(update);
+  release({ ok: true, status: "error", segments: [] });
+  await pending;
+  ok(draws.length === 1 && draws[0].segments[0]?.end === 15 && draws[0].whitelisted,
+     "newer cache and whitelist updates beat both pending reads");
+  ok(c.timers.size === 0, "superseded failure does not schedule another request");
+  c.NS.onSegmentCacheChanged({ ...update, status: "error", segments: [] });
+  c.NS.onSegmentCacheChanged({ ...update, fetchedAt: Date.now() + 100000, segments: [], status: "empty" });
+  ok(draws.length === 1, "errors and future timestamps cannot erase valid playback data");
+}
+
+// 15. A late write rejection must not delete a newer successful decision.
+{
+  const c = makeContent({ channel: "@owner" });
+  await c.ready();
+  const original = chrome.storage.local.set;
+  let fail;
+  chrome.storage.local.set = () => new Promise((_resolve, reject) => { fail = reject; });
+  await c.run("VIDEOpppppp");
+  chrome.storage.local.set = original;
+  c.NS.onWhitelistChanged(["@owner"]);
+  fail(new Error("delayed failure"));
+  await tick();
+  ok(c.store.sbwl_VIDEOpppppp?.whitelisted === true, "late failure does not erase the replacement decision");
+  chrome.storage.local.set = () => { throw new Error("storage invalidated"); };
+  c.NS.onWhitelistChanged([]);
+  await tick();
+  ok(!c.store.sbwl_VIDEOpppppp, "synchronous write failure also removes an obsolete decision");
+}
+
+// 16. A live whitelist failure holds playback until a valid decision is available.
+{
+  const c = makeContent();
+  await c.ready();
+  let bound = null;
+  c.NS.skipEngine.apply = (video) => { bound = video; };
+  c.NS.settings.whitelist = async () => { throw new Error("offline"); };
+  await c.run("VIDEOqqqqqq");
+  ok(!bound && !c.store.sbwl_VIDEOqqqqqq && c.timers.size === 1, "failed initial list read waits for recovery");
+  c.NS.onWhitelistChanged([]);
+  ok(!!bound && c.store.sbwl_VIDEOqqqqqq?.whitelisted === false, "list change restores playback immediately");
+  ok(c.timers.size === 0, "list recovery cancels the outstanding retry");
+}
+
 console.log(fails ? "FAILED" : "OK");
 process.exit(fails ? 1 : 0);

@@ -15,41 +15,32 @@
   let watch = null;
   let playerWait = null;
   let retryTimer = null;
+  let stampVersion = 0;
   const MAX_RETRIES = 3;
 
   /**
-   * Persist (or clear) the popup-facing whitelist decision for a video. Passing
-   * `null` REMOVES the record so the popup falls back to "checking" instead of
-   * trusting a now-stale decision. Fire-and-forget and context-guarded: an
-   * asynchronous write rejection drops any prior record, while a synchronous
-   * storage error or orphaned context is logged or ignored without stopping skips.
+   * Publish the enforced decision only for a bound player. A failed write
+   * invalidates its predecessor unless a newer decision already superseded it.
    * @param {string} videoId
-   * @param {boolean|null} whitelisted - the enforced decision, or null to clear.
-   * @returns {void}
-   * @sideEffects Writes or removes one chrome.storage.local key.
+   * @param {boolean|null} whitelisted - null clears the decision.
+   * @returns {Promise<void>}
    */
-  function writeWlRecord(videoId, whitelisted) {
+  async function writeWlRecord(videoId, whitelisted) {
     if (!NS.contextAlive()) return;
+    const version = ++stampVersion;
     const key = NS.STORAGE.WL_PREFIX + videoId;
-    const drop = () => {
+    if (whitelisted !== null) {
       try {
-        const r = chrome.storage.local.remove(key);
-        if (r && typeof r.catch === "function") r.catch(() => {});
-      } catch { /* orphaned context — nothing to clean up */ }
-    };
-    try {
-      if (whitelisted === null) {
-        drop();
+        await chrome.storage.local.set({ [key]: { videoId, whitelisted, fetchedAt: Date.now() } });
         return;
+      } catch (error) {
+        if (version !== stampVersion || !NS.contextAlive()) return;
+        NS.log("wl-record write error", error);
       }
-      const p = chrome.storage.local.set({ [key]: { videoId, whitelisted, fetchedAt: Date.now() } });
-      // A failed stamp must not leave a prior (now-wrong) decision authoritative — even on
-      // the same-video re-eval path, where the navigation invalidate did not run. Drop the
-      // record on rejection so the popup falls back to "checking", never the opposite verdict.
-      if (p && typeof p.catch === "function") p.catch(drop);
-    } catch (e) {
-      NS.log("wl-record write error", e);
     }
+    try {
+      await chrome.storage.local.remove(key);
+    } catch { /* a storage outage must not stop playback */ }
   }
 
   /**
@@ -95,29 +86,38 @@
       NS.skipNotice.clear();
       watch = null;
       if (!videoId) return;
-      watch = { videoId, video: null, segments: null, whitelist: null };
+      watch = {
+        videoId, video: null, segments: null, whitelist: undefined,
+        cacheVersion: 0, cacheSince: Date.now(), needsSegments: true
+      };
       writeWlRecord(videoId, null);
     }
 
     const wait = new AbortController();
     playerWait = wait;
+    const { cacheVersion, whitelist: initialList } = watch;
     try {
       const [resp, whitelist] = await Promise.all([
-        NS.getSegments(videoId, { isCurrent }),
-        NS.settings.whitelist(),
+        attempt && !watch.needsSegments ? null : NS.getSegments(videoId, { isCurrent }),
+        initialList ?? NS.settings.whitelist().catch(() => null),
         NS.videoTarget.waitFor(15000, wait.signal)
       ]);
       if (!isCurrent()) return;
 
-      watch.segments = resp?.ok ? resp.segments || [] : [];
-      watch.whitelist = whitelist;
+      // Storage changes during the await supersede their earlier snapshots.
+      const refreshed = cacheVersion !== watch.cacheVersion;
+      if (!refreshed && resp) watch.segments = resp.ok ? resp.segments || [] : [];
+      if (watch.whitelist === initialList) watch.whitelist = whitelist;
       bindPlayer(true);
 
-      const transientFailure = resp && (resp.status === "error" ||
+      watch.needsSegments = !refreshed && !!resp && (resp.status === "error" ||
         (resp.ok === false && resp.error !== "bad videoId" && resp.error !== "context invalidated"));
-      if (transientFailure && attempt < MAX_RETRIES && NS.contextAlive()) {
+      if ((!watch.whitelist || watch.needsSegments) &&
+          attempt < MAX_RETRIES && NS.contextAlive()) {
         retryTimer = setTimeout(() => {
-          if (isCurrent() && NS.contextAlive()) onVideo(videoId, attempt + 1);
+          if (isCurrent() && (!watch.whitelist || watch.needsSegments) && NS.contextAlive()) {
+            onVideo(videoId, attempt + 1);
+          }
         }, 45000 * (attempt + 1));
       }
     } catch (err) {
@@ -137,11 +137,40 @@
     NS.timelineMarkers.reapply();
   };
 
-  // Whitelist edits change whether the CURRENT channel is skipped, which
-  // reapply() alone can't recompute — re-run the full flow for this video.
-  NS.onWhitelistChanged = () => {
-    const id = NS.navigation.currentVideoId();
-    if (id) onVideo(id);
+  // Apply the event's list immediately without another storage or worker trip.
+  NS.onWhitelistChanged = (list) => {
+    if (!watch) return;
+    watch.whitelist = Array.isArray(list) ? list : null;
+    if (watch.whitelist && !watch.needsSegments) clearTimeout(retryTimer);
+    bindPlayer();
+  };
+
+  /** Mirror shared/videoCache.js for local writes delivered to the classic tree. */
+  function isSkipSegment(s) {
+    return !!s && typeof s.category === "string" && Object.hasOwn(NS.DEFAULTS.categories, s.category) &&
+      Number.isFinite(s.start) && s.start >= 0 && Number.isFinite(s.end) && s.end > s.start;
+  }
+
+  /** Only a successful, newly written result can replace live data. */
+  NS.onSegmentCacheChanged = (entry) => {
+    if (!watch || entry.videoId !== watch.videoId) return;
+    const { status, segments, fetchedAt } = entry;
+    if (!Number.isFinite(fetchedAt) || fetchedAt < watch.cacheSince || fetchedAt > Date.now()) return;
+    if (!Array.isArray(segments) || status !== (segments.length ? "found" : "empty")) return;
+    if (!segments.every(isSkipSegment)) return;
+
+    watch.cacheSince = fetchedAt;
+    watch.cacheVersion++;
+    watch.needsSegments = false;
+    if (watch.whitelist) clearTimeout(retryTimer);
+    // Our own worker write may be delivered before or after sendResponse.
+    // Let the pending load bind once, and ignore equal data after binding.
+    const old = watch.segments;
+    if (old && old.length === segments.length && old.every((s, i) =>
+      s.start === segments[i].start && s.end === segments[i].end && s.category === segments[i].category
+    )) return;
+    watch.segments = segments;
+    if (!playerWait) bindPlayer(true);
   };
 
   // Start navigation watching even if the initial settings load fails — the

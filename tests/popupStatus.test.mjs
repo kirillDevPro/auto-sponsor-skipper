@@ -95,6 +95,7 @@ eq(cacheKey("abc123"), CACHE_PREFIX + "abc123", "cacheKey composes CACHE_PREFIX"
 const cself = { __SBSKIP__: {} };
 new Function("self", readFileSync(new URL("../content/config.js", import.meta.url), "utf8"))(cself);
 eq(cself.__SBSKIP__.MSG.GET_SEGMENTS, MSG_GET_SEGMENTS, "content/config.js NS.MSG matches shared/messaging.js");
+eq(cself.__SBSKIP__.STORAGE.CACHE_PREFIX, CACHE_PREFIX, "content follows the worker's cache prefix");
 
 // --- every key statusView can return exists in the shared en message table
 // (uk/ru parity is guarded by tests/i18n.test.mjs; this ties the consumer to it).
