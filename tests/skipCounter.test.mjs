@@ -1,108 +1,213 @@
-// Headless: content/skipCounter.js batches record()/unrecord() deltas and flushes
-// them to a fake chrome.storage.local on a debounce timer. Covers: record writes,
-// a record+undo pair nets zero, unrecord decrements after a flush, the >=0 clamp,
-// and the flush SERIALIZATION that keeps an Undo's negative flush from interleaving
-// with the skip's positive flush (which would resurrect the count).
-// ASCII-only. Run: node tests/skipCounter.test.mjs
+// Headless: real content, settings and worker code with independent tab
+// contexts and controllable local storage. Run: node tests/skipCounter.test.mjs
 import { readFileSync } from "node:fs";
+import { registerMessageHandler } from "../background/messageHandler.js";
+import { registerSkipStats } from "../background/skipStats.js";
+import { resetStats } from "../shared/settingsStore.js";
+import { MSG_RESET_STATS } from "../shared/messaging.js";
+import { STATS_KEY, STATS_GENERATION_KEY, STATS_PENDING_PREFIX } from "../shared/categories.js";
 
 let fails = 0;
-const ok = (c, msg) => { if (!c) { console.log("[FAIL]", msg); fails++; } else console.log("[PASS]", msg); };
-const tick = () => new Promise((r) => setTimeout(r, 5)); // drain the module's microtasks
-
-// Load config.js (NS.STORAGE + NS.contextAlive) + skipCounter.js with a fake chrome
-// and controllable debounce timers. getSnapshots records what each storage read saw,
-// so the serialization test can prove the undo flush reads after the record wrote.
-function makeHarness() {
-  const store = {}; // { skipStats?: {count, seconds} }
-  const getSnapshots = [];
-  const chrome = {
-    runtime: { id: "test" }, // NS.contextAlive() -> true
-    storage: {
-      local: {
-        async get(k) {
-          getSnapshots.push(store[k] ? { ...store[k] } : null);
-          return k in store ? { [k]: store[k] } : {};
-        },
-        async set(obj) { Object.assign(store, obj); }
-      },
-      onChanged: { addListener() {} }
+const ok = (pass, name) => {
+  if (!pass) fails++;
+  console.log(pass ? "[PASS]" : "[FAIL]", name);
+};
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const options = { id: "test", origin: "chrome-extension://test" };
+const isEvent = (key) => key.startsWith(STATS_PENDING_PREFIX);
+const store = { skipStats: { count: 8, seconds: 100 }, channelWhitelist: ["@keep"] };
+const pending = () => Object.keys(store).filter(isEvent);
+const totals = (count, seconds) => store.skipStats.count === count && store.skipStats.seconds === seconds;
+const tabs = new Set();
+const reads = [];
+let listener, changed, scans = 0;
+function publish(changes) {
+  changed?.(structuredClone(changes));
+  for (const fn of tabs) fn(structuredClone(changes), "local");
+}
+const local = {
+  onChanged: { addListener(fn) { changed = fn; } },
+  async getKeys() { scans++; return Object.keys(store); },
+  async get(query) {
+    const keys = query == null ? Object.keys(store) : [].concat(query);
+    if (keys.includes(STATS_KEY)) reads.push(store.skipStats.count);
+    return structuredClone(Object.fromEntries(keys.filter((k) => k in store).map((k) => [k, store[k]])));
+  },
+  async set(data) {
+    const changes = {};
+    for (const [k, value] of Object.entries(data)) {
+      changes[k] = { oldValue: store[k], newValue: value };
+      store[k] = structuredClone(value);
     }
-  };
-  let seq = 0;
-  const timers = new Map();
-  const setT = (fn) => { const id = ++seq; timers.set(id, fn); return id; };
-  const clrT = (id) => timers.delete(id);
-  const fireTimers = () => { const fns = [...timers.values()]; timers.clear(); fns.forEach((f) => f()); };
+    publish(changes);
+  },
+  async remove(keys) {
+    const changes = {};
+    for (const k of keys) {
+      changes[k] = { oldValue: store[k] };
+      delete store[k];
+    }
+    publish(changes);
+  }
+};
+globalThis.chrome = {
+  runtime: {
+    id: "test",
+    onMessage: { addListener(fn) { listener = fn; } },
+    sendMessage: (msg) => new Promise((resolve) => {
+      if (listener(msg, options, resolve) !== true) throw new Error("reply channel closed");
+    })
+  },
+  storage: { local }
+};
+registerMessageHandler();
+await registerSkipStats();
 
-  const self = { __SBSKIP__: {} };
-  const load = (f) =>
-    new Function("self", "chrome", "setTimeout", "clearTimeout", readFileSync(new URL("../content/" + f, import.meta.url), "utf8"))(self, chrome, setT, clrT);
-  load("config.js");
-  load("skipCounter.js");
-  return { NS: self.__SBSKIP__, store, getSnapshots, fireTimers };
+async function tab() {
+  const self = {};
+  const runtime = { id: "test" };
+  const storage = { local, onChanged: { addListener(fn) { tabs.add(fn); } } };
+  for (const file of ["config", "settingsClient", "skipCounter"]) {
+    const source = readFileSync(new URL("../content/" + file + ".js", import.meta.url), "utf8");
+    new Function("self", "chrome", source)(self, { runtime, storage });
+  }
+  await self.__SBSKIP__.settings.whitelist();
+  return { ...self.__SBSKIP__, runtime };
 }
+const a = await tab(), b = await tab();
+ok(a.STORAGE.STATS_GENERATION_KEY === STATS_GENERATION_KEY && a.STORAGE.STATS_PENDING_PREFIX === STATS_PENDING_PREFIX,
+   "content and worker agree on the reset and pending keys");
 
-// 1. record then flush writes {count, seconds}
-{
-  const { NS, store, fireTimers } = makeHarness();
-  NS.skipCounter.record(60);
-  fireTimers();
-  await tick();
-  ok(store.skipStats && store.skipStats.count === 1 && store.skipStats.seconds === 60,
-     "record: flush writes {1, 60}");
-}
+const closing = await tab();
+closing.recordSkip(3.125);
+ok(pending().length === 1, "the skip is handed to local storage in the same turn");
+closing.runtime.id = undefined;
+await settle();
+ok(totals(9, 103.125) && !pending().length, "closed tab's skip reaches existing 1.6 totals once");
 
-// 2. record + unrecord in the same batch nets zero -> nothing written
-{
-  const { NS, store, fireTimers } = makeHarness();
-  NS.skipCounter.record(60);
-  NS.skipCounter.unrecord(60);
-  fireTimers();
-  await tick();
-  ok(store.skipStats === undefined, "record+unrecord same batch: nothing persisted");
+// Independent snapshots catch overlapping reads of the same totals.
+await resetStats();
+reads.length = 0;
+for (let i = 0; i < 10; i++) {
+  a.recordSkip(2);
+  b.recordSkip(3);
 }
+ok(pending().length === 20, "concurrent tabs never overwrite each other's pending changes");
+await settle();
+ok(totals(20, 50) && !pending().length, "all twenty skips and their seconds are counted");
+ok(reads.length === 20 && reads.every((count, i) => count === i), "each read follows the previous write");
+ok(scans === 1, "normal updates only read the notified keys and the shared totals");
 
-// 3. unrecord after a prior flush decrements back to zero
-{
-  const { NS, store, fireTimers } = makeHarness();
-  NS.skipCounter.record(60);
-  fireTimers();
-  await tick(); // store {1, 60}
-  NS.skipCounter.unrecord(60);
-  fireTimers();
-  await tick(); // store {0, 0}
-  ok(store.skipStats.count === 0 && store.skipStats.seconds === 0,
-     "unrecord after flush: back to {0, 0}");
-}
+const undoA = a.recordSkip(5);
+const undoB = b.recordSkip(7);
+await Promise.all([undoA(), undoA()]);
+await settle();
+ok(totals(21, 57), "fast double Undo reverses only one skip");
+await undoB();
+await settle();
+ok(totals(20, 50), "the other tab can independently undo its skip");
 
-// 4. clamp: unrecord with no prior recorded skip floors at 0 (never negative)
-{
-  const { NS, store, fireTimers } = makeHarness();
-  NS.skipCounter.unrecord(60);
-  fireTimers();
-  await tick();
-  ok(store.skipStats.count === 0 && store.skipStats.seconds === 0,
-     "clamp: unrecord with no prior skip floors at {0, 0}");
-}
+// Stall an aggregate write across a reset and exercise an old open notice.
+const set = local.set;
+let release;
+local.set = async (data) => {
+  if (data[STATS_KEY]) await new Promise((resolve) => { release = resolve; });
+  await set(data);
+};
+const undoOld = a.recordSkip(60);
+await settle();
+local.set = set;
+const resetting = resetStats();
+await settle();
+ok(totals(20, 50), "a reset cannot overtake the in-flight write");
+release();
+await resetting;
+await settle();
+ok(totals(0, 0), "the pre-reset skip does not reappear");
+const undoNew = b.recordSkip(3);
+await settle();
+await undoOld();
+await settle();
+ok(totals(1, 3), "an earlier Undo cannot consume a post-reset skip in another tab");
+await undoNew();
+await settle();
+ok(totals(0, 0), "the new skip still has a working Undo");
 
-// 5. overlapping flush serialization: the skip's positive flush and the Undo's
-//    negative flush must not interleave their read-modify-write.
-//    With the flushChain, the undo flush reads the store AFTER the record wrote it,
-//    so record+undo cannot leave the skip resurrected.
-{
-  const { NS, store, getSnapshots, fireTimers } = makeHarness();
-  NS.skipCounter.record(60);
-  fireTimers();               // flush#1 -> chained persist(+1, +60) begins
-  NS.skipCounter.unrecord(60);
-  fireTimers();               // flush#2 -> chained persist(-1, -60) QUEUED behind #1
-  await tick();               // drain the serialized chain
-  ok(getSnapshots.length === 2, "serialize: exactly two storage reads");
-  ok(getSnapshots[1] && getSnapshots[1].count === 1,
-     "serialize: undo flush reads AFTER the record flush wrote (chain ordered)");
-  ok(store.skipStats.count === 0 && store.skipStats.seconds === 0,
-     "serialize: record+undo end at {0, 0} (undo not lost)");
-}
+// A delayed read or a write still in transit must respect a reset.
+const get = local.get;
+local.get = async (keys) => {
+  const snapshot = await get(keys);
+  await new Promise((resolve) => { release = resolve; });
+  return snapshot;
+};
+const loading = a.settings.whitelist();
+await settle();
+local.get = get;
+await resetStats();
+release();
+await loading;
+ok(a.settings.statsGeneration() === store[STATS_GENERATION_KEY], "a late whitelist read cannot roll back a reset");
+local.set = async (data) => {
+  if (Object.keys(data).some(isEvent)) await new Promise((resolve) => { release = resolve; });
+  await set(data);
+};
+a.recordSkip(12);
+local.set = set;
+await resetStats();
+release();
+await settle();
+ok(totals(0, 0) && !pending().length, "an old event delivered after reset is discarded");
+
+const c = await tab();
+const undoFraction = c.recordSkip(0.1);
+const undoLarger = b.recordSkip(0.2);
+await settle();
+ok(totals(2, 0.1 + 0.2), "new and existing tabs share the persisted reset boundary");
+await undoFraction();
+await undoLarger();
+await settle();
+ok(totals(0, 0), "the final Undo leaves no fractional or negative seconds");
+
+a.recordSkip(7);
+await settle();
+local.set = async () => { throw new Error("quota"); };
+const failed = b.recordSkip(20);
+let refused = false;
+try { await resetStats(); } catch { refused = true; }
+ok(refused && totals(1, 7), "a failed reset rejects and leaves totals intact");
+local.set = set;
+await failed();
+await settle();
+ok(totals(1, 7), "a failed record cannot be subtracted");
+let response;
+listener({ type: MSG_RESET_STATS }, { id: "test", origin: "https://www.youtube.com" }, (reply) => { response = reply; });
+await settle();
+ok(response?.ok === false && totals(1, 7), "content cannot reset statistics");
+for (const seconds of [0, -5, Infinity, NaN, "60", null]) a.recordSkip(seconds);
+await settle();
+ok(totals(1, 7) && !pending().length, "invalid durations cannot create credits or debits");
+
+// Interrupt the worker on either side of the combined totals + null write.
+local.set = async (data) => {
+  if (data[STATS_KEY]) throw new Error("interrupted before commit");
+  await set(data);
+};
+a.recordSkip(2);
+await settle();
+ok(totals(1, 7) && pending().length === 1, "uncommitted change remains recoverable");
+local.set = set;
+const remove = local.remove;
+local.remove = async () => { throw new Error("interrupted after commit"); };
+const cold = await import("../background/skipStats.js?cold");
+await cold.registerSkipStats();
+ok(totals(2, 9) && pending().length === 1 && store[pending()[0]] === null,
+   "a cold worker commits the recovered skip and retires it before cleanup");
+local.remove = remove;
+delete local.getKeys;
+const restart = await import("../background/skipStats.js?restart");
+await restart.registerSkipStats();
+ok(totals(2, 9) && !pending().length && store.channelWhitelist[0] === "@keep",
+   "restart without getKeys cleans up without counting again or touching other records");
 
 console.log(fails ? "FAILED" : "OK");
 process.exit(fails ? 1 : 0);

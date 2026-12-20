@@ -8,10 +8,9 @@
  * global scope. Each module is wrapped in an IIFE so its locals don't collide,
  * and attaches its public surface to __SBSKIP__.
  *
- * DEFAULTS, CATEGORY_COLORS, and STORAGE.LANG_HINT_KEY below deliberately
- * duplicate shared/categories.js; STORAGE.WL_PREFIX duplicates
- * shared/videoCache.js alongside CACHE_PREFIX. The module tree can't be imported here, so keep these
- * definitions in sync with their shared twins.
+ * The defaults, colors, language hint and statistics keys deliberately mirror
+ * shared/categories.js. The two video cache prefixes mirror shared/videoCache.js.
+ * The module tree can't be imported here, so keep these definitions in sync.
  */
 
 ;(() => {
@@ -21,7 +20,8 @@
 
   NS.STORAGE = {
     SETTINGS_KEY: "settings",         // chrome.storage.sync
-    STATS_KEY: "skipStats",           // chrome.storage.local
+    STATS_GENERATION_KEY: "skipStatsGeneration",
+    STATS_PENDING_PREFIX: "sbst_",
     WHITELIST_KEY: "channelWhitelist", // chrome.storage.local
     // Browser-locale language hint recorded on install/update by the service worker.
     // Applies only until the user picks a language. Duplicate of

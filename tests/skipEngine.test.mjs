@@ -32,7 +32,10 @@ function makeEngine({ showSkipNotice = true } = {}) {
 
   const recorded = [];
   const unrecorded = [];
-  NS.skipCounter = { record: (n) => recorded.push(n), unrecord: (n) => unrecorded.push(n) };
+  NS.recordSkip = (seconds) => {
+    recorded.push(seconds);
+    return () => unrecorded.push(seconds);
+  };
 
   let shown = null;
   let showCalls = 0;

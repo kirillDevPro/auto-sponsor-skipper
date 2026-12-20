@@ -135,6 +135,7 @@ for (const page of ["options", "popup"]) {
     picker.value = "ru";
     const wl = h.nodes["wl-input"];
     wl.value = "@owner";
+    chrome.runtime = { async sendMessage() { return { ok: false }; } };
     chrome.storage.local.set = async () => { throw new Error("quota"); };
     const results = await Promise.allSettled([min.dispatch("change"), picker.dispatch("change"),
       h.nodes["wl-add"].dispatch("click"), h.nodes["stat-reset"].dispatch("click")]);
@@ -142,6 +143,26 @@ for (const page of ["options", "popup"]) {
     ok(min.value === "25" && picker.value === "pl", "failed length and language writes restore confirmed values");
     ok(wl.value === "@owner", "failed channel add preserves the input for retry");
   }
+}
+
+// Reset is acknowledged by the worker. A failed reset must not clear the UI.
+{
+  const h = harness();
+  await import("../settings/settings.js?reset");
+  await tick();
+  h.publish({ skipStats: { newValue: { count: 6, seconds: 100 } } }, "local");
+  const reset = () => h.nodes["stat-reset"].dispatch("click");
+  chrome.runtime = { async sendMessage() { return { ok: false }; } };
+  await reset();
+  ok(!h.nodes["save-error"].hidden && h.nodes["stat-count"].textContent === "6",
+     "failed reset keeps the displayed count and shows an alert");
+  chrome.runtime.sendMessage = async () => {
+    h.publish({ skipStats: { newValue: { count: 0, seconds: 0 } } }, "local");
+    return { ok: true };
+  };
+  await reset();
+  ok(h.nodes["save-error"].hidden && h.nodes["stat-count"].textContent === "0",
+     "successful reset retry clears the alert and shows the new count");
 }
 
 // The write can resolve after Chrome already delivered a newer settings event.

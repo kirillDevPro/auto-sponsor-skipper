@@ -1,15 +1,14 @@
 /**
- * shared/messaging.js — the content/popup ↔ service-worker message protocol.
+ * shared/messaging.js — messages between extension clients and the service worker.
  *
- * Shared by the service worker (background/messageHandler.js handles it) and the
- * popup (which asks the SW to refresh a stale cache entry). Both are ES-module
- * trees that import shared/. The classic content tree can't import modules, so it
- * keeps its own copy in content/config.js NS.MSG — kept in sync (guarded by
- * tests/popupStatus.test.mjs).
+ * The classic content tree mirrors only its own message types in content/config.js.
  */
 
 /** Request type: content/popup → SW, "fetch skip segments for this videoId". */
 export const MSG_GET_SEGMENTS = "GET_SEGMENTS";
+
+/** Options page → SW. Only extension pages can request a reset. */
+export const MSG_RESET_STATS = "RESET_STATS";
 
 /** Accept only a YouTube video ID. Mirrored by the classic navigation parser. */
 export function isVideoId(value) {

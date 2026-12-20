@@ -9,12 +9,22 @@
  */
 
 import { getSegments } from "./segmentService.js";
-import { isVideoId, MSG_GET_SEGMENTS } from "../shared/messaging.js";
+import { resetSkipStats } from "./skipStats.js";
+import { isVideoId, MSG_GET_SEGMENTS, MSG_RESET_STATS } from "../shared/messaging.js";
 
-/** Register the GET_SEGMENTS handler. Call once at service-worker startup. */
+/** Register the message handler once at service-worker startup. */
 export function registerMessageHandler() {
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (!msg || msg.type !== MSG_GET_SEGMENTS) return; // not ours
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (!msg) return;
+    if (msg.type === MSG_RESET_STATS) {
+      if (sender?.id !== chrome.runtime.id || sender?.origin !== "chrome-extension://" + chrome.runtime.id) {
+        sendResponse({ ok: false });
+        return;
+      }
+      resetSkipStats().then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+      return true;
+    }
+    if (msg.type !== MSG_GET_SEGMENTS) return; // not ours
 
     const videoId = msg.videoId;
     if (!isVideoId(videoId)) {

@@ -14,6 +14,8 @@
   // loading. Invalidate only the outdated part of the read.
   let settingsVersion = 0;
   let hintVersion = 0;
+  let statsGeneration = null;
+  let generationVersion = 0;
 
   // The browser-locale language hint (chrome.storage.local), which applies only
   // until the user picks a language. Cached from load() so the sync-storage
@@ -89,6 +91,10 @@
     get() {
       return cache || NS.DEFAULTS;
     },
+    /** Capture this value once per skip, including for its later Undo. */
+    statsGeneration() {
+      return statsGeneration;
+    },
     /**
      * Read the channel whitelist array from local storage.
      * @returns {Promise<string[]>} stored whitelist, [] only after context death.
@@ -102,7 +108,11 @@
       // skipping on a channel the user explicitly whitelisted.
       if (!NS.contextAlive()) return [];
       try {
-        const obj = await chrome.storage.local.get(NS.STORAGE.WHITELIST_KEY);
+        // The player waits for this read before skipping. Load the reset
+        // boundary in the same trip without letting an old read undo a reset.
+        const version = ++generationVersion;
+        const obj = await chrome.storage.local.get([NS.STORAGE.WHITELIST_KEY, NS.STORAGE.STATS_GENERATION_KEY]);
+        if (version === generationVersion) statsGeneration = obj[NS.STORAGE.STATS_GENERATION_KEY] ?? null;
         const list = obj[NS.STORAGE.WHITELIST_KEY];
         if (list === undefined) return [];
         if (!Array.isArray(list)) throw new Error("Invalid channel whitelist");
@@ -166,6 +176,10 @@
       hintVersion++;
       langHint = changes[NS.STORAGE.LANG_HINT_KEY].newValue;
       cache = merge(storedSettings, langHint);
+    }
+    if (area === "local" && changes[NS.STORAGE.STATS_GENERATION_KEY]) {
+      generationVersion++;
+      statsGeneration = changes[NS.STORAGE.STATS_GENERATION_KEY].newValue ?? null;
     }
     // The whitelist lives in local storage; a change must re-evaluate the
     // current channel so whitelisting/un-whitelisting applies without a reload.

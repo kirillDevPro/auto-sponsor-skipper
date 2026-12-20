@@ -7,6 +7,7 @@ All notable changes to Auto Sponsor Skipper are documented here. This project fo
 - Skipping follows the main player when YouTube replaces it. Markers adjust when the duration changes, and hover labels recover when the controls are rebuilt.
 - The channel whitelist recognizes international handles and encoded YouTube links. Changes apply immediately to the current video.
 - Both statistics views update while open. Quick edits in the popup and Settings are saved in order, and a failed save shows a message in your language.
+- Skips count even when two tabs skip at once or you close a tab right away. Resetting statistics also clears pending skips. Undo still takes you back to the segment, and an older Undo leaves your new totals alone.
 - The browser tab now shows the Settings title in your chosen language and updates when you switch languages.
 - Settings fit narrow windows, and you can scroll to the settings button in a short popup. Use the arrow keys to switch tabs and keep the skip notice open by focusing Undo.
 - Concurrent lookups share cache work. Slow or damaged responses can be retried, and a failed cache write no longer discards usable segments.

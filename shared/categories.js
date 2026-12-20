@@ -71,5 +71,8 @@ export const SETTINGS_KEY = "settings";
 export const LANG_HINT_KEY = "languageHint";
 /** chrome.storage.local key holding { count, seconds }. */
 export const STATS_KEY = "skipStats";
+/** Reset boundary and transient per-operation keys. Mirrored by content/config.js. */
+export const STATS_GENERATION_KEY = "skipStatsGeneration";
+export const STATS_PENDING_PREFIX = "sbst_";
 /** chrome.storage.local key holding an array of channel ids/handles. */
 export const WHITELIST_KEY = "channelWhitelist";

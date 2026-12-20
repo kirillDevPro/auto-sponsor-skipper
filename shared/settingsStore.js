@@ -9,9 +9,9 @@ import {
   DEFAULT_SETTINGS,
   LANG_HINT_KEY,
   SETTINGS_KEY,
-  STATS_KEY,
   WHITELIST_KEY
 } from "./categories.js";
+import { MSG_RESET_STATS } from "./messaging.js";
 
 /**
  * Merge a stored (possibly partial) settings object over DEFAULT_SETTINGS.
@@ -196,12 +196,13 @@ export function observeLocal(key, render) {
 }
 
 /**
- * Reset skip statistics to zero.
+ * Order a reset with skips and Undo actions from every open tab.
  * @returns {Promise<void>}
- * @sideEffects Writes chrome.storage.local.
+ * @throws If the worker could not commit the reset.
  */
 export async function resetStats() {
-  await chrome.storage.local.set({ [STATS_KEY]: { count: 0, seconds: 0 } });
+  const reply = await chrome.runtime.sendMessage({ type: MSG_RESET_STATS });
+  if (!reply?.ok) throw new Error("Could not reset skip statistics");
 }
 
 /**

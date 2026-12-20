@@ -80,7 +80,7 @@
       const len = seg.end - seg.start;
       video.currentTime = target;
       recentlySkipped.add(key);
-      NS.skipCounter.record(len);
+      const undoStats = NS.recordSkip(len);
       NS.log("skipped", seg.category, seg.start.toFixed(1), "->", seg.end.toFixed(1));
       if (NS.settings.get().showSkipNotice) {
         // clear() replaces the set on navigation, even if the player is reused.
@@ -91,7 +91,7 @@
           onUndo() {
             if (history !== recentlySkipped || video !== currentVideo || !video.isConnected || adPlaying()) return;
             video.currentTime = seg.start;
-            NS.skipCounter.unrecord(len);
+            undoStats();
           }
         });
       }
