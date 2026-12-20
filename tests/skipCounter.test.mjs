@@ -63,13 +63,13 @@ globalThis.chrome = {
 registerMessageHandler();
 await registerSkipStats();
 
-async function tab() {
+async function tab(crypto = globalThis.crypto) {
   const self = {};
   const runtime = { id: "test" };
   const storage = { local, onChanged: { addListener(fn) { tabs.add(fn); } } };
   for (const file of ["config", "settingsClient", "skipCounter"]) {
     const source = readFileSync(new URL("../content/" + file + ".js", import.meta.url), "utf8");
-    new Function("self", "chrome", source)(self, { runtime, storage });
+    new Function("self", "chrome", "crypto", source)(self, { runtime, storage }, crypto);
   }
   await self.__SBSKIP__.settings.whitelist();
   return { ...self.__SBSKIP__, runtime };
@@ -158,6 +158,51 @@ release();
 await settle();
 ok(totals(0, 0) && !pending().length, "an old event delivered after reset is discarded");
 
+// A busy tab can receive storage.onChanged after Reset has already succeeded.
+const busy = await tab();
+const tabListener = [...tabs].at(-1);
+tabs.delete(tabListener);
+await resetStats();
+const lateNotice = busy.recordSkip(5);
+await settle();
+ok(totals(1, 5), "a new skip counts even before this tab sees the reset notification");
+tabs.add(tabListener);
+tabListener({ [STATS_GENERATION_KEY]: { newValue: store[STATS_GENERATION_KEY] } }, "local");
+await lateNotice();
+await settle();
+ok(totals(0, 0), "the skip from the busy tab can still be undone");
+
+// The worker already counted the skip, but the original write promise is
+// unresolved. Undo must leave the tab immediately, even if it then closes.
+const fast = await tab();
+local.set = async (data) => {
+  local.set = set;
+  await set(data);
+  await new Promise((resolve) => { release = resolve; });
+};
+const fastUndo = fast.recordSkip(12);
+await settle();
+ok(totals(1, 12), "the worker received the skip before its delayed acknowledgement");
+const reversal = fastUndo();
+fast.runtime.id = undefined;
+release();
+await reversal;
+await settle();
+ok(totals(0, 0), "closing right after Undo cannot lose it while a write reply is pending");
+await resetStats();
+
+// A successful write is still reversible after many skips in other tabs.
+const longUndo = a.recordSkip(10);
+await settle();
+for (let i = 0; i < 80; i++) b.recordSkip(1);
+await settle();
+ok(totals(81, 90) && store.skipStatsReceipts.length === 64, "only a bounded set of recent receipts is retained");
+await longUndo();
+await settle();
+ok(totals(80, 80), "an acknowledged skip remains reversible after its receipt expires");
+await resetStats();
+ok(!store.skipStatsReceipts.length, "reset clears the anonymous receipts");
+
 const c = await tab();
 const undoFraction = c.recordSkip(0.1);
 const undoLarger = b.recordSkip(0.2);
@@ -179,6 +224,41 @@ local.set = set;
 await failed();
 await settle();
 ok(totals(1, 7), "a failed record cannot be subtracted");
+local.set = async () => {
+  local.set = set;
+  throw new Error("quota");
+};
+const immediateUndo = b.recordSkip(20);
+await immediateUndo();
+await settle();
+ok(totals(1, 7) && !pending().length, "Undo before a failed write's reply cannot consume another skip");
+
+// The worker can see both keys on disk before the original notification.
+const handleChanges = changed;
+changed = null;
+const outOfOrder = a.recordSkip(5);
+await outOfOrder();
+changed = handleChanges;
+const [originalKey, undoKey] = pending().sort();
+changed({ [undoKey]: { newValue: store[undoKey] } });
+await settle();
+changed({ [originalKey]: { newValue: { seconds: 5 } } });
+await settle();
+ok(totals(1, 7) && !pending().length, "an Undo notification can arrive first without losing either event");
+
+store.skipStatsReceipts = { corrupt: true };
+const cleanup = a.recordSkip(6);
+await settle();
+ok(totals(2, 13) && !pending().length, "a malformed receipt list does not block the next skip");
+await cleanup();
+await settle();
+await local.set({ [STATS_PENDING_PREFIX + "bad"]: { seconds: -8, generation: store[STATS_GENERATION_KEY] } });
+await settle();
+ok(totals(1, 7) && !pending().length, "a malformed reversal cannot consume a skip");
+const unavailable = await tab({ randomUUID() { throw new Error("unavailable"); } });
+let safe = true;
+try { await unavailable.recordSkip(5)(); } catch { safe = false; }
+ok(safe && totals(1, 7), "an unavailable key generator cannot interrupt playback or Undo");
 let response;
 listener({ type: MSG_RESET_STATS }, { id: "test", origin: "https://www.youtube.com" }, (reply) => { response = reply; });
 await settle();
@@ -204,10 +284,17 @@ ok(totals(2, 9) && pending().length === 1 && store[pending()[0]] === null,
    "a cold worker commits the recovered skip and retires it before cleanup");
 local.remove = remove;
 delete local.getKeys;
+changed = null;
+const undoCold = a.recordSkip(4);
+await undoCold();
+local.get = async (keys) => {
+  const result = await get(keys);
+  return keys == null ? Object.fromEntries(Object.entries(result).reverse()) : result;
+};
 const restart = await import("../background/skipStats.js?restart");
 await restart.registerSkipStats();
 ok(totals(2, 9) && !pending().length && store.channelWhitelist[0] === "@keep",
-   "restart without getKeys cleans up without counting again or touching other records");
+   "restart without getKeys handles reversed storage order, retires nulls and preserves other records");
 
 console.log(fails ? "FAILED" : "OK");
 process.exit(fails ? 1 : 0);

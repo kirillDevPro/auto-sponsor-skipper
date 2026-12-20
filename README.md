@@ -45,7 +45,7 @@ The extension is split so that skipping keeps working even when Chrome suspends 
 
 - A **stateless service worker** looks up skip segments. To find them it sends only the **first 4 hexadecimal characters of a SHA-256 hash of the video ID** to `https://sponsor.ajay.app` and receives candidate segments back as JSON. The full video ID never leaves your browser — the 4-character prefix is *k-anonymous* (it matches thousands of videos), so SponsorBlock cannot tell which video you are watching.
 - A **content script** on the YouTube page does the actual skipping: it watches the player's current time and seeks past enabled segments. All durable state (settings, cache, statistics, whitelist) lives in `chrome.storage`, so a suspended-then-woken worker can never break skipping.
-- Each skip goes straight into local storage under a temporary key. The worker combines changes from all tabs and removes processed entries. Reset starts a fresh count. You can still undo an earlier skip to watch that segment without affecting the new totals.
+- Each skip goes straight into local storage under a temporary key. The worker combines changes from all tabs and removes processed entries. To verify an Undo that arrives before the tab gets a write confirmation, the worker keeps up to 64 random keys locally. They contain no video or channel information. Reset clears these keys and starts a fresh count. You can still undo an earlier skip to watch that segment without affecting the new totals.
 
 No remote code is loaded or executed — the service worker fetches JSON **data** only.
 
