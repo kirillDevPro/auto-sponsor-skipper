@@ -172,6 +172,31 @@ await lateNotice();
 await settle();
 ok(totals(0, 0), "the skip from the busy tab can still be undone");
 
+// A queued recovery scans all pending keys. It can include a seek made
+// after the reset was requested but before the reset reached the writer.
+local.set = async (data) => {
+  if (!data[STATS_KEY]) return set(data);
+  local.set = set;
+  await new Promise((resolve) => { release = resolve; });
+  throw new Error("force a recovery scan before reset");
+};
+a.recordSkip(1);
+await settle();
+b.recordSkip(2);
+const queuedReset = resetStats();
+await settle();
+const undoRecovered = a.recordSkip(12);
+release();
+await queuedReset;
+await settle();
+ok(totals(0, 0) && !pending().length, "reset includes all skips credited by the preceding recovery");
+b.recordSkip(5);
+await settle();
+await undoRecovered();
+await settle();
+ok(totals(1, 5), "Undo of a recovered skip cannot debit a later skip after a queued reset");
+await resetStats();
+
 // The worker already counted the skip, but the original write promise is
 // unresolved. Undo must leave the tab immediately, even if it then closes.
 const fast = await tab();

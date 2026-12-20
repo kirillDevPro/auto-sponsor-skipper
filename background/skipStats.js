@@ -103,10 +103,11 @@ export function registerSkipStats() {
 
 /** Invalidate all earlier Undo actions, even ones in another tab. */
 export function resetSkipStats() {
-  const resetAt = performance.timeOrigin + performance.now();
   return serialize(() => chrome.storage.local.set({
     [STATS_KEY]: { count: 0, seconds: 0 },
     [RECEIPTS_KEY]: [],
-    [STATS_GENERATION_KEY]: resetAt
+    // A preceding recovery may still credit skips while Reset is queued.
+    // All those credits and their Undo actions belong before this boundary.
+    [STATS_GENERATION_KEY]: performance.timeOrigin + performance.now()
   }));
 }
