@@ -66,7 +66,10 @@ await registerSkipStats();
 async function tab(crypto = globalThis.crypto) {
   const self = {};
   const runtime = { id: "test" };
-  const storage = { local, onChanged: { addListener(fn) { tabs.add(fn); } } };
+  const storage = { local, onChanged: {
+    addListener(fn) { tabs.add(fn); },
+    removeListener(fn) { tabs.delete(fn); }
+  } };
   for (const file of ["config", "settingsClient", "skipCounter"]) {
     const source = readFileSync(new URL("../content/" + file + ".js", import.meta.url), "utf8");
     new Function("self", "chrome", "crypto", source)(self, { runtime, storage }, crypto);
@@ -200,9 +203,15 @@ await resetStats();
 // The worker already counted the skip, but the original write promise is
 // unresolved. Undo must leave the tab immediately, even if it then closes.
 const fast = await tab();
+const beforeFast = tabs.size;
 local.set = async (data) => {
   local.set = set;
-  await set(data);
+  // Hold back both forms of acknowledgement from the closing tab.
+  const before = [...tabs];
+  tabs.clear();
+  const persisted = set(data);
+  for (const fn of before) tabs.add(fn);
+  await persisted;
   await new Promise((resolve) => { release = resolve; });
 };
 const fastUndo = fast.recordSkip(12);
@@ -213,7 +222,7 @@ fast.runtime.id = undefined;
 release();
 await reversal;
 await settle();
-ok(totals(0, 0), "closing right after Undo cannot lose it while a write reply is pending");
+ok(totals(0, 0) && tabs.size === beforeFast, "closing right after Undo cannot lose it or leave a pending listener");
 await resetStats();
 
 // A successful write is still reversible after many skips in other tabs.
@@ -227,6 +236,24 @@ await settle();
 ok(totals(80, 80), "an acknowledged skip remains reversible after its receipt expires");
 await resetStats();
 ok(!store.skipStatsReceipts.length, "reset clears the anonymous receipts");
+
+// Chrome can dispatch onChanged before resolving the sender's set promise.
+const listenersBefore = tabs.size;
+local.set = async (data) => {
+  local.set = set;
+  await set(data);
+  await new Promise((resolve) => { release = resolve; });
+};
+const notifiedUndo = a.recordSkip(12);
+await settle();
+for (let i = 0; i < 80; i++) b.recordSkip(2);
+await settle();
+ok(tabs.size === listenersBefore, "the storage change releases the temporary listener before the reply");
+await notifiedUndo();
+release();
+await settle();
+ok(totals(80, 160), "a delayed write reply cannot lose Undo after 80 skips in the other tab");
+await resetStats();
 
 const c = await tab();
 const undoFraction = c.recordSkip(0.1);

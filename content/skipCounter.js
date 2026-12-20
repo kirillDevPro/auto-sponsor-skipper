@@ -25,9 +25,21 @@
    */
   NS.recordSkip = function (seconds) {
     if (!Number.isFinite(seconds) || seconds <= 0 || !NS.contextAlive()) return ignore;
-    let key;
+    let key, saved;
+    let undone = false;
+    // Either signal confirms the same unique key. A tab may see the storage
+    // event long before its set() promise resolves, even across many skips.
+    function finish(success) {
+      if (undone || saved !== undefined) return;
+      saved = success;
+      if (NS.contextAlive()) chrome.storage.onChanged.removeListener(onWrite);
+    }
+    function onWrite(changes, area) {
+      if (area === "local" && changes[key]?.newValue != null) finish(true);
+    }
     try {
       key = NS.STORAGE.STATS_PENDING_PREFIX + crypto.randomUUID();
+      chrome.storage.onChanged.addListener(onWrite);
     } catch {
       return ignore;
     }
@@ -37,14 +49,13 @@
       generation: NS.settings.statsGeneration(),
       skippedAt: performance.timeOrigin + performance.now()
     };
-    let saved;
-    submit(key, change).then((success) => { saved = success; });
-    let undone = false;
+    submit(key, change).then(finish);
     return async () => {
       if (undone || saved === false) return;
       undone = true;
-      // Do not wait for the tab's original write callback. If it is late,
-      // the worker must verify this credit before subtracting it.
+      // When both signals are late, ask the worker to verify the credit
+      // immediately. Waiting here risks losing Undo if this tab closes.
+      if (saved === undefined && NS.contextAlive()) chrome.storage.onChanged.removeListener(onWrite);
       await submit(key + "_undo", { ...change, seconds: -seconds, unconfirmed: !saved });
     };
   };
