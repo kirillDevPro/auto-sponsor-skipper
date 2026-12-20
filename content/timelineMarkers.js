@@ -296,7 +296,10 @@
     const name = NS.i18n.catName(seg.category);
     const text = name + " · " + NS.timelineGeometry.formatLength(seg.length);
     if (tipEl.textContent !== text) tipEl.textContent = text;
-    tipEl.style.left = (clientX - rect.left) + "px";
+    // Translation percentages refer to the tip's own width. Let CSS center it
+    // within the bar without forcing another layout after changing the text.
+    const x = clientX - rect.left;
+    tipEl.style.transform = `translateX(clamp(0px, ${x}px - 50%, ${rect.width}px - 100%))`;
     tipEl.style.display = "block";
   }
 

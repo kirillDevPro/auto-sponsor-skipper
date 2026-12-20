@@ -41,21 +41,27 @@
   pointer-events: none;
 }
 
-/* Hover tooltip: category name + length. Dark MD3 surface (see sync note above). */
+/* Keep the label between YouTube's preview timestamp and the top of the bar.
+   The pointer handler translates it from the left edge within the bar width. */
 .sbskip-tip {
   position: absolute;
-  bottom: 20px;
-  transform: translateX(-50%);
+  left: 0;
+  bottom: calc(100% + 4px);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   z-index: 1000;
   pointer-events: none;
   white-space: nowrap;
-  padding: 4px 8px;
+  padding: 3px 8px;
   border-radius: 8px;
   border: 1px solid #60A5FA; /* --md-sys-color-primary */
   background-color: #2D2D31; /* --md-sys-color-surface-container */
   color: #ECECEF; /* --md-sys-color-on-surface */
   font-family: 'Roboto', 'Arial', sans-serif;
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 1.25;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
 }

@@ -91,6 +91,17 @@ ok(tip()?.style.display === "none", "queued pointer movement cannot resurrect a 
 bar.move(10);
 run(frames);
 ok(tip()?.style.display === "block" && tip().textContent.includes("Sponsor"), "tooltip and geometry agree");
+bar.getBoundingClientRect = () => ({ left: 200, width: 300 });
+bar.move(218);
+run(frames);
+ok(tip()?.style.transform === "translateX(clamp(0px, 18px - 50%, 300px - 100%))",
+   "tooltip uses the pointer relative to the resized bar and both edges of its own box");
+delete bar.getBoundingClientRect;
+const styles = readFileSync(new URL("../content/timeline.css", import.meta.url), "utf8");
+const tipRule = styles.match(/\.sbskip-tip\s*\{([^}]+)\}/)?.[1] || "";
+ok(/bottom:\s*calc\(100% \+ 4px\)/.test(tipRule) && /max-width:\s*100%/.test(tipRule) &&
+   /box-sizing:\s*border-box/.test(tipRule) && /text-overflow:\s*ellipsis/.test(tipRule),
+   "tooltip stays just above the bar and keeps long translations inside its width");
 for (const child of [...bar.children]) bar.removeChild(child);
 mutate();
 ok(layer() && tip() && tip().style.display === "none", "same-bar rebuild restores both layer and hidden tooltip");
