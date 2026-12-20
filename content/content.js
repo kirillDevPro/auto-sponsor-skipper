@@ -15,8 +15,13 @@
   let watch = null;
   let playerWait = null;
   let retryTimer = null;
+  let ownerTimer = null;
   const pendingStamps = new Map();
   const MAX_RETRIES = 3;
+  // The owner link renders after the player on a fresh page load. A non-empty
+  // whitelist waits this long after navigation before an unread owner fails open.
+  const OWNER_WAIT_MS = 5000;
+  const OWNER_RECHECK_MS = 250;
 
   /**
    * Publish the enforced decision only for a bound player. A failed write
@@ -61,9 +66,16 @@
     if (!watch || !watch.segments || watch.whitelist === undefined) return;
     // A missing list means a live storage read failed. Do not bind a player
     // until the list is known, even if a previous player was allowed to skip.
-    const video = watch.whitelist ? NS.videoTarget.current() : null;
+    let video = watch.whitelist ? NS.videoTarget.current() : null;
     const whitelisted = !!(video && watch.whitelist.length &&
       NS.channel.isWhitelisted(watch.whitelist, watch.videoId));
+    clearTimeout(ownerTimer);
+    // Only the first binding waits; a bound player keeps its enforcement and Undo.
+    if (video && !watch.video && !whitelisted && watch.whitelist.length && NS.channel.current() === null &&
+        Date.now() - watch.startedAt < OWNER_WAIT_MS) {
+      video = null;
+      ownerTimer = setTimeout(() => bindPlayer(), OWNER_RECHECK_MS);
+    }
     const previous = watch.video;
     if (previous === video && watch.whitelisted === whitelisted && watch.applied === watch.segments) {
       if (video && retryStamp && watch.stampFailed) writeWlRecord(whitelisted);
@@ -97,11 +109,12 @@
       NS.skipEngine.clear();
       NS.timelineMarkers.clear();
       NS.skipNotice.clear();
+      clearTimeout(ownerTimer);
       watch = null;
       if (!videoId) return;
       watch = {
         videoId, video: null, segments: null, whitelist: undefined,
-        listVersion: 0, cacheVersion: 0, cacheSince: Date.now(), needsSegments: true
+        listVersion: 0, cacheVersion: 0, cacheSince: Date.now(), startedAt: Date.now(), needsSegments: true
       };
       writeWlRecord(null);
     }

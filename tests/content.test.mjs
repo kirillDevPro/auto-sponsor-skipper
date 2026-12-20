@@ -42,7 +42,7 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
   let player = videoNull ? null : { isConnected: true };
   NS.videoTarget = { waitFor: async () => player, current: () => player };
   NS.settings = { load: async () => {}, whitelist: async () => whitelist, get: () => ({}) };
-  NS.channel = { isWhitelisted: (list) => !!channel && list.includes(channel) };
+  NS.channel = { isWhitelisted: (list) => !!channel && list.includes(channel), current: () => channel || null };
   NS.skipEngine = { apply() {}, clear() {}, reapply() {} };
   NS.timelineMarkers = { render() {}, clear() {}, reapply() {} };
   NS.skipNotice = { clear() {} };
@@ -87,12 +87,26 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
   ok(c.store["sbwl_VIDEObbbbbb"].whitelisted === false, "records whitelisted:false for a non-whitelisted channel");
 }
 
-// 3. unreadable channel (null) -> fail-open equivalence: recorded false, same as the skip path
+// 3. unreadable channel (null) -> fail-open equivalence once the bounded owner
+// wait is over: recorded false, same as the skip path
 {
   const c = makeContent({ channel: null, whitelist: ["UCabc"] });
   await c.ready();
   await c.run("VIDEOcccccc");
-  ok(c.store["sbwl_VIDEOcccccc"].whitelisted === false, "unreadable channel records false (fail-open)");
+  ok(!c.store.sbwl_VIDEOcccccc && c.timers.size === 1 && [...c.timers.values()][0] === 250,
+     "the owner wait rechecks every 250 ms");
+  const realNow = Date.now;
+  const fire = (offset) => {
+    Date.now = () => realNow() + offset;
+    try {
+      for (const fn of [...c.timers.keys()]) { c.timers.delete(fn); fn(); }
+    } finally { Date.now = realNow; }
+  };
+  fire(4800);
+  ok(!c.store.sbwl_VIDEOcccccc && c.timers.size === 1, "the owner wait still holds before 5 s");
+  fire(5200);
+  ok(c.store.sbwl_VIDEOcccccc?.whitelisted === false && c.timers.size === 0,
+     "unreadable channel records false after the 5 s wait (fail-open)");
 }
 
 // 4. a rejected storage write must not break onVideo (fire-and-forget with .catch)
@@ -376,6 +390,54 @@ for (const cacheFirst of [true, false]) {
   c.NS.onSegmentCacheChanged({ videoId, fetchedAt: Date.now(), status: "empty", segments: [] });
   ok(c.store.sbwl_VIDEOvvvvvv?.whitelisted === false && draws === 1,
      "same empty data recovers a failed publication without another render");
+}
+
+// 21. On a fresh page load the owner link renders after the player. A non-empty
+// whitelist waits for it instead of skipping a whitelisted channel's opening segment.
+{
+  const c = makeContent({ channel: null, whitelist: ["@owner"] });
+  await c.ready();
+  const applied = [];
+  c.NS.skipEngine.apply = (video, _segments, opts) => applied.push({ video, whitelisted: opts.whitelisted });
+  await c.run("VIDEOwwwwwww");
+  ok(!applied.some((a) => a.video && !a.whitelisted) && !c.store.sbwl_VIDEOwwwwwww,
+     "an unread owner with a non-empty whitelist does not start skipping");
+  c.setChannel("@owner");
+  for (const fn of [...c.timers.keys()]) { c.timers.delete(fn); fn(); }
+  ok(applied.at(-1)?.video && applied.at(-1).whitelisted === true && c.store.sbwl_VIDEOwwwwwww?.whitelisted === true,
+     "the owner link arriving later binds the player as whitelisted");
+}
+
+// 22. Without a whitelist there is nothing to wait for.
+{
+  const c = makeContent({ channel: null, whitelist: [] });
+  await c.ready();
+  await c.run("VIDEOyyyyyyy");
+  ok(c.store.sbwl_VIDEOyyyyyyy?.whitelisted === false && c.timers.size === 0,
+     "an empty whitelist binds at once even before the owner link renders");
+}
+
+// 23. A bound player keeps its binding (and Undo) when the owner link briefly disappears.
+{
+  const c = makeContent({ channel: "@other", whitelist: ["@owner"] });
+  await c.ready();
+  const applied = [];
+  c.NS.skipEngine.apply = (video) => applied.push(video);
+  await c.run("VIDEOzzzzzzz");
+  c.setChannel(null);
+  c.refresh();
+  ok(applied.length === 1 && applied[0] && c.timers.size === 0 && c.store.sbwl_VIDEOzzzzzzz?.whitelisted === false,
+     "a transient owner loss after binding does not unbind the player");
+}
+
+// 24. Leaving the watch page cancels a pending owner recheck.
+{
+  const c = makeContent({ channel: null, whitelist: ["@owner"] });
+  await c.ready();
+  await c.run("VIDEOaaaaab1");
+  ok(c.timers.size === 1, "owner wait pending");
+  await c.run(null);
+  ok(c.timers.size === 0, "navigation clears the owner recheck");
 }
 
 console.log(fails ? "FAILED" : "OK");
