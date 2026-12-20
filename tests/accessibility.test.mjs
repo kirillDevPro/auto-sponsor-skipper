@@ -12,11 +12,15 @@ const read = (file) => readFileSync(new URL("../" + file, import.meta.url), "utf
 const tokens = (file) => read(file).match(/:root\s*\{[^}]+\}/)?.[0];
 const settings = read("settings/settings.html");
 const popup = read("popup/popup.html");
+const popupStyles = read("popup/popup.css");
 ok(tokens("popup/popup.css") && tokens("popup/popup.css") === tokens("settings/settings.css"),
    "popup and options share identical dark theme tokens");
 ok(popup.includes('aria-labelledby="master-label"') && popup.includes('id="master-label"') &&
    popup.includes('data-i18n="popup_enabled"'), "the master switch has a localized accessible name");
-ok(read("popup/popup.css").includes("input:focus-visible + .slider"), "the master switch shows keyboard focus");
+ok(popupStyles.includes("input:focus-visible + .slider"), "the master switch shows keyboard focus");
+ok(/\bhtml\s*\{[^}]*overflow-y:\s*auto\b/.test(popupStyles) &&
+   /\bbody\s*\{[^}]*max-width:\s*100%/.test(popupStyles),
+   "a height-limited popup scrolls to the settings button and leaves room for the scrollbar");
 ok(settings.includes('aria-labelledby="whitelist-title"') && settings.includes('id="whitelist-title"'),
    "the whitelist editor has a visible label");
 ok(settings.includes('aria-describedby="min-length-hint"') && settings.includes('id="min-length-hint"'),

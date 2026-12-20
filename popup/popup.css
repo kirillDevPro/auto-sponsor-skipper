@@ -50,14 +50,16 @@
 
 * { box-sizing: border-box; }
 
-html, body {
-  height: auto;
-  overflow: hidden;
+/* The toolbar can give us less height than the status and controls need. */
+html {
+  overflow-y: auto;
 }
 
 body {
   width: 360px;
-  margin: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  margin: 0 auto;
   padding: 12px;
   font-family: 'Google Sans', 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   font-size: 13px;
