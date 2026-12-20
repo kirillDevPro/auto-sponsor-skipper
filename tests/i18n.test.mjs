@@ -374,13 +374,19 @@ delete localStore["languageHint"];
   delete globalThis.document;
 }
 
-// --- required DOM hooks (guards the two popup tiles + the language select) ---
+// --- document titles and required DOM hooks ---
 const popupHtml = read("../popup/popup.html");
+const settingsHtml = read("../settings/settings.html");
+for (const [page, html, key] of [["popup", popupHtml, "extName"], ["settings", settingsHtml, "settings_title"]]) {
+  const head = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i)?.[1] || "";
+  const titles = [...head.matchAll(/<title\b([^>]*)>([^<]*)<\/title>/gi)];
+  ok(titles.length === 1 && titles[0][1].includes(`data-i18n="${key}"`) && titles[0][2].trim() === en[key],
+     page + ".html: one localized document title with a fallback before settings load");
+}
 ok(popupHtml.includes('id="skipped-count"'), "popup.html: skipped-count tile id present");
 ok(popupHtml.includes('id="saved-time"'), "popup.html: saved-time tile id present");
 ok(popupHtml.includes('data-i18n="popup_skipped"'), "popup.html: popup_skipped label present");
 ok(popupHtml.includes('data-i18n="popup_time_saved"'), "popup.html: popup_time_saved label present");
-const settingsHtml = read("../settings/settings.html");
 ok(settingsHtml.includes('id="ui-language"'), "settings.html: ui-language select id present");
 ok(settingsHtml.includes('data-i18n="settings_language"'), "settings.html: settings_language label present");
 ok(settingsHtml.includes('data-i18n="tab_settings"'), "settings.html: tab_settings label present");
