@@ -35,6 +35,11 @@
   opacity: 0.97;
 }
 
+/* A native ad can start just after a skip. Undo cannot seek in that player. */
+:is(.ad-showing, :is(#movie_player, .html5-video-player):has(.ytp-ad-player-overlay)) .sbskip-notice {
+  display: none;
+}
+
 .sbskip-notice-label {
   overflow: hidden;
   text-overflow: ellipsis;

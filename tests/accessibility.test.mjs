@@ -26,6 +26,22 @@ ok(settings.includes('aria-labelledby="whitelist-title"') && settings.includes('
 ok(settings.includes('aria-describedby="min-length-hint"') && settings.includes('id="min-length-hint"'),
    "the number field is associated with its hint");
 
+// YouTube can start its own ad immediately after the extension seeks.
+// The tooltip sets display inline, so its visibility must be gated separately.
+const noticeStyles = read("content/skipNotice.css");
+const timelineStyles = read("content/timeline.css");
+for (const state of [".ad-showing", ".ytp-ad-player-overlay"]) {
+  const hidden = (css, target, declaration) => css.split("}").some((rule) => {
+    const [selector, body] = rule.split("{");
+    return selector.includes(state) && selector.includes(target) && declaration.test(body);
+  });
+  ok(hidden(noticeStyles, ".sbskip-notice", /display:\s*none/),
+     state + " hides Undo while the player cannot accept it");
+  ok([".sbskip-marker-layer", ".sbskip-tip"].every((target) =>
+    hidden(timelineStyles, target, /visibility:\s*hidden/)),
+    state + " hides main-video markers and their tooltip");
+}
+
 let focused;
 function tabElement(name, active) {
   const handlers = {};

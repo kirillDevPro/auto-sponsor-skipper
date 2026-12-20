@@ -24,6 +24,13 @@
   z-index: 30; /* above play/load progress; placed in DOM before the scrubber */
 }
 
+/* Native ads use a different timeline. Visibility also hides an open tooltip
+   whose display property was set inline by the pointer handler. */
+:is(.ad-showing, :is(#movie_player, #player):has(.ytp-ad-player-overlay))
+  :is(.sbskip-marker-layer, .sbskip-tip) {
+  visibility: hidden;
+}
+
 /* One colored bar per skipped segment; left/width/background are set inline. */
 .sbskip-marker {
   position: absolute;
