@@ -32,10 +32,12 @@ Install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/
 
 ## Features
 - **Automatic skipping** — no button to press; segments are skipped as you watch.
-- **Choose what to skip** — sponsor, self-promotion, and reminders on by default; intro, outro, preview/recap, filler, and non-music sections are optional and off by default.
+- **Choose what to skip** — sponsor, self-promotion, and reminders are on by default. Intro, outro, preview/recap, filler, non-music sections, and hook/greeting are optional.
+- **Timeline markers and Undo** — hover over a marker to see the category and length. Focus or hover over the skip notice to keep it open while you decide whether to undo the skip.
+- **Current video status** — open the popup to see how many segments match your settings. When the popup finds new segments, the player picks them up without a reload.
 - **Minimum segment length** — ignore very short segments if you prefer.
-- **Per-channel whitelist** — turn skipping off for channels you want to support.
-- **Skip counter** — see how many segments you've skipped and the time saved.
+- **Per-channel whitelist** — enter a [YouTube handle](https://support.google.com/youtube/answer/11585688?hl=en) or paste the channel link. Use the handle if the watch page does not expose a matching channel ID.
+- **Live statistics** — see the skip count and time saved in the popup and the Statistics tab. Use the arrow keys to move between the Settings and Statistics tabs.
 - **Privacy-first, minimal permissions** — one narrow network host, no `tabs`, no analytics, no accounts.
 
 ## How it works
@@ -72,7 +74,8 @@ Not requested: `tabs`, `history`, `alarms`, `scripting`, `unlimitedStorage`, or 
 There is no build step. The upload package is produced straight from a committed tree with `git archive`, which honors the `export-ignore` rules in `.gitattributes` so development files never ship:
 
 ```bash
-git archive --format=zip -o auto-sponsor-skipper-1.0.0.zip HEAD
+version=$(git show HEAD:manifest.json | node -p "JSON.parse(require('node:fs').readFileSync(0, 'utf8')).version")
+git archive --format=zip -o "auto-sponsor-skipper-$version.zip" HEAD
 ```
 
 The resulting zip contains only the shippable set: `manifest.json`, `background/`, `content/`, `popup/`, `settings/`, `shared/`, `_locales/`, `icons/`, and `LICENSE`.

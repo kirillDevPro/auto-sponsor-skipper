@@ -2,6 +2,14 @@
 
 All notable changes to Auto Sponsor Skipper are documented here. This project follows [semantic versioning](https://semver.org/).
 
+## 1.7.0
+- Opening the popup can now update skips and timeline markers on a video you already have open. Your Undo choice survives these updates.
+- Skipping follows the main player when YouTube replaces it. Markers adjust when the duration changes, and hover labels recover when the controls are rebuilt.
+- The channel whitelist recognizes international handles and encoded YouTube links. Changes apply immediately to the current video.
+- Both statistics views update while open. Quick edits in the popup and Settings are saved in order, and a failed save shows a message in your language.
+- Settings fit narrow windows. Use the arrow keys to switch tabs and keep the skip notice open by focusing Undo.
+- Concurrent lookups share cache work. Slow or damaged responses can be retried, and a failed cache write no longer discards usable segments.
+
 ## 1.6.0
 - 27 interface languages, up from 3: العربية, Български, Čeština, Dansk, Deutsch, Ελληνικά, English, Español, Eesti, فارسی, Suomi, Français, हिन्दी, Italiano, 日本語, 한국어, Lietuvių, Norsk, Polski, Português, Română, Русский, Slovenčina, Svenska, Türkçe, Українська, 中文 (简体).
 - New installs now start in your browser's language instead of English, when it is one of the 27. Your own choice in Settings always wins and is never overwritten — and if you had never picked a language, you get your own one on this update.
