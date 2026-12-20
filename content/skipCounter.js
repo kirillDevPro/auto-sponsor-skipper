@@ -9,10 +9,10 @@
   const ignore = async () => {};
 
   /** Persist a signed duration. Never interfere with playback on a storage failure. */
-  async function submit(key, change) {
+  async function submit(values) {
     if (!NS.contextAlive()) return false;
     try {
-      await chrome.storage.local.set({ [key]: change });
+      await chrome.storage.local.set(values);
       return true;
     } catch {
       return false;
@@ -25,38 +25,34 @@
    */
   NS.recordSkip = function (seconds) {
     if (!Number.isFinite(seconds) || seconds <= 0 || !NS.contextAlive()) return ignore;
-    let key, saved;
-    let undone = false;
-    // Either signal confirms the same unique key. A tab may see the storage
-    // event long before its set() promise resolves, even across many skips.
-    function finish(success) {
-      if (undone || saved !== undefined) return;
-      saved = success;
-      if (NS.contextAlive()) chrome.storage.onChanged.removeListener(onWrite);
-    }
-    function onWrite(changes, area) {
-      if (area === "local" && changes[key]?.newValue != null) finish(true);
-    }
+    let key;
     try {
       key = NS.STORAGE.STATS_PENDING_PREFIX + crypto.randomUUID();
-      chrome.storage.onChanged.addListener(onWrite);
     } catch {
       return ignore;
     }
+    const receipt = NS.STORAGE.STATS_RECEIPT_PREFIX + key;
     // Keep the original instant on Undo, even if a reset has happened since.
     const change = {
       seconds,
       generation: NS.settings.statsGeneration(),
       skippedAt: performance.timeOrigin + performance.now()
     };
-    submit(key, change).then(finish);
+    let saved;
+    let undone = false;
+    // The receipt exists exactly when the original write succeeded. Once the
+    // reply arrives the tab can vouch for it, unless Undo already took over.
+    submit({ [key]: change, [receipt]: true }).then(async (success) => {
+      saved = success;
+      if (success && !undone && NS.contextAlive()) {
+        try { await chrome.storage.local.remove([receipt]); } catch { /* cleaned on restart */ }
+      }
+    });
     return async () => {
       if (undone || saved === false) return;
       undone = true;
-      // When both signals are late, ask the worker to verify the credit
-      // immediately. Waiting here risks losing Undo if this tab closes.
-      if (saved === undefined && NS.contextAlive()) chrome.storage.onChanged.removeListener(onWrite);
-      await submit(key + "_undo", { ...change, seconds: -seconds, unconfirmed: !saved });
+      // Waiting here risks losing Undo if this tab closes.
+      await submit({ [key + "_undo"]: { ...change, seconds: -seconds, unconfirmed: !saved } });
     };
   };
 })();

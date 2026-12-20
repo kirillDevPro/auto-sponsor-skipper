@@ -22,6 +22,7 @@
     SETTINGS_KEY: "settings",         // chrome.storage.sync
     STATS_GENERATION_KEY: "skipStatsGeneration",
     STATS_PENDING_PREFIX: "sbst_",
+    STATS_RECEIPT_PREFIX: "sbok_",
     WHITELIST_KEY: "channelWhitelist", // chrome.storage.local
     // Browser-locale language hint recorded on install/update by the service worker.
     // Applies only until the user picks a language. Duplicate of
