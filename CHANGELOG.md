@@ -2,6 +2,9 @@
 
 All notable changes to Auto Sponsor Skipper are documented here. This project follows [semantic versioning](https://semver.org/).
 
+## 1.7.1
+- A whitelisted channel's opening sponsor segment is no longer skipped when you open its video in a new tab or reload the page.
+
 ## 1.7.0
 - Opening the popup can now update skips and timeline markers on a video you already have open. Your Undo choice survives these updates.
 - Skipping follows the main player when YouTube replaces it. Markers adjust when the duration changes, and hover labels recover when the controls are rebuilt.
