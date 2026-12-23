@@ -11,7 +11,7 @@ const ok = (c, msg) => { if (!c) { console.log("[FAIL]", msg); fails++; } else c
 const tick = () => new Promise((r) => setTimeout(r, 0)); // let the load-time .then() run
 
 // Build a content orchestrator with stubbed collaborators and a fake storage.
-function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, videoNull = false, seed = {} } = {}) {
+function makeContent({ channel = "UCabc", ownerVideo = null, whitelist = [], rejectSet = false, videoNull = false, seed = {} } = {}) {
   const store = { ...seed };
   const setCalls = [];
   const removeCalls = [];
@@ -42,7 +42,12 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
   let player = videoNull ? null : { isConnected: true };
   NS.videoTarget = { waitFor: async () => player, current: () => player };
   NS.settings = { load: async () => {}, whitelist: async () => whitelist, get: () => ({}) };
-  NS.channel = { isWhitelisted: (list) => !!channel && list.includes(channel), current: () => channel || null };
+  // ownerVideo: the video the rendered owner link belongs to, null when the page does not say.
+  NS.channel = {
+    isWhitelisted: (list) => !!channel && list.includes(channel),
+    current: () => channel || null,
+    isPending: (id) => !channel || (!!ownerVideo && ownerVideo !== id)
+  };
   NS.skipEngine = { apply() {}, clear() {}, reapply() {} };
   NS.timelineMarkers = { render() {}, clear() {}, reapply() {} };
   NS.skipNotice = { clear() {} };
@@ -62,7 +67,7 @@ function makeContent({ channel = "UCabc", whitelist = [], rejectSet = false, vid
     NS, store, setCalls, removeCalls, timers,
     run: (id) => { current = id; return onVideo(id); },
     replace(video, keepOld = false) { if (player && !keepOld) player.isConnected = false; player = video; },
-    setChannel(value) { channel = value; },
+    setChannel(value, video = null) { channel = value; ownerVideo = video; },
     refresh: () => refresh?.(),
     ready: tick,
     setRejectSet: (v) => { rejectSet = v; } // toggle set-rejection between runs
@@ -438,6 +443,22 @@ for (const cacheFirst of [true, false]) {
   ok(c.timers.size === 1, "owner wait pending");
   await c.run(null);
   ok(c.timers.size === 0, "navigation clears the owner recheck");
+}
+
+// 25. An in-page navigation keeps the previous video's owner link for about a second.
+// It must not decide for the new video, whose opening segment would be skipped.
+{
+  const c = makeContent({ channel: "@previous", ownerVideo: "VIDEOaaaaab2", whitelist: ["@owner"] });
+  await c.ready();
+  const applied = [];
+  c.NS.skipEngine.apply = (video, _segments, opts) => applied.push({ video, whitelisted: opts.whitelisted });
+  await c.run("VIDEOaaaaab3");
+  ok(!applied.some((a) => a.video) && !c.store.sbwl_VIDEOaaaaab3,
+     "the previous video's owner does not start skipping on the new video");
+  c.setChannel("@owner", "VIDEOaaaaab3");
+  for (const fn of [...c.timers.keys()]) { c.timers.delete(fn); fn(); }
+  ok(applied.at(-1)?.video && applied.at(-1).whitelisted === true && c.store.sbwl_VIDEOaaaaab3?.whitelisted === true,
+     "the new video's owner binds the player as whitelisted");
 }
 
 console.log(fails ? "FAILED" : "OK");
