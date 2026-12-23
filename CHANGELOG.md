@@ -2,6 +2,9 @@
 
 All notable changes to Auto Sponsor Skipper are documented here. This project follows [semantic versioning](https://semver.org/).
 
+## 1.7.2
+- A whitelisted channel's opening sponsor segment is no longer skipped when you click through to its video from another channel's video.
+
 ## 1.7.1
 - A whitelisted channel's opening sponsor segment is no longer skipped when you open its video in a new tab or reload the page.
 
