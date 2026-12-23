@@ -45,13 +45,14 @@ for (const bad of ["alice@example.com", "@foo bar", "foo @test", "https://notyou
 
 // Compare the user input path against the real DOM reader, including legacy
 // percent-encoded entries which must work without rewriting the user's list.
-let href = "", metaId = null, metaChannel = null;
+let href = "", metaId = null, metaChannel = null, ownerVideo = null;
 const document = {
   querySelector(sel) {
     if (sel.includes('itemprop="videoId"')) return metaId ? { content: metaId } : null;
     if (sel.includes('itemprop="channelId"')) return metaChannel ? { content: metaChannel } : null;
     if (sel === "a.ytd-channel-name") return { href: "https://www.youtube.com/@recommendation" };
-    return href ? { href } : null;
+    const holder = ownerVideo === null ? null : { getAttribute: () => ownerVideo };
+    return href ? { href, closest: () => holder } : null;
   }
 };
 const self = { __SBSKIP__: {} };
@@ -80,6 +81,13 @@ href = "";
 eq(channel.current(), null, "a recommendation cannot stand in for the owner");
 href = "https://notyoutube.com/@foreign";
 eq(channel.current(), null, "foreign owner URL fails open");
+eq(channel.isPending?.("id"), true, "an unreadable owner is pending");
+href = "https://www.youtube.com/@owner";
+eq(channel.isPending?.("id"), false, "an owner without a named video is taken as current");
+ownerVideo = "id";
+eq(channel.isPending?.("id"), false, "an owner shown for this video is current");
+ownerVideo = "old";
+eq(channel.isPending?.("id"), true, "an owner shown for the previous video is pending");
 
 console.log(fails ? "FAILED" : "OK");
 process.exit(fails ? 1 : 0);

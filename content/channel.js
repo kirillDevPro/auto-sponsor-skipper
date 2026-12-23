@@ -48,15 +48,33 @@
   // once per snapshot rather than on every player check.
   const indexes = new WeakMap();
 
+  /** Read only owner links. Recommended videos have their own channel links. */
+  function owner() {
+    for (const selector of selectors) {
+      const link = document.querySelector(selector);
+      const id = link?.href && channelFromUrl(link.href);
+      if (id) return { link, id };
+    }
+    return null;
+  }
+
   NS.channel = {
-    /** Read only owner links. Recommended videos have their own channel links. */
     current() {
-      for (const selector of selectors) {
-        const href = document.querySelector(selector)?.href;
-        const id = href && channelFromUrl(href);
-        if (id) return id;
-      }
-      return null;
+      return owner()?.id ?? null;
+    },
+
+    /**
+     * True until the page shows this video's owner. An in-page navigation keeps
+     * the previous owner link for about a second. Its container names the video
+     * it describes. Without that name the link is taken as current.
+     * @param {string} videoId
+     * @returns {boolean}
+     */
+    isPending(videoId) {
+      const link = owner()?.link;
+      if (!link) return true;
+      const shown = link.closest("[video-id]")?.getAttribute("video-id");
+      return !!shown && shown !== videoId;
     },
 
     /**
