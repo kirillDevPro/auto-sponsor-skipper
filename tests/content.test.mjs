@@ -55,7 +55,8 @@ function makeContent({ channel = "UCabc", ownerVideo = null, whitelist = [], rej
   let current = null;
   NS.navigation = {
     start(cb, onRefresh) { onVideo = cb; refresh = onRefresh; },
-    currentVideoId: () => current
+    currentVideoId: () => current,
+    isMediaPending: () => false
   };
 
   const timers = new Map();

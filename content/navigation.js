@@ -23,6 +23,9 @@
   let currentId = null;
   let onVideo = null;
   let onRefresh = null;
+  // Per player element, the watch page video whose URL was open when it last
+  // loaded media. Null or missing when unknown, for example in the miniplayer.
+  const loadedIds = new WeakMap();
 
   function check() {
     const id = parseVideoId();
@@ -37,6 +40,12 @@
     }
   }
 
+  /** The URL changes first, so newly loaded media belongs to the current one. */
+  function onMetadata(event) {
+    loadedIds.set(event.target, parseVideoId());
+    check();
+  }
+
   NS.navigation = {
     /**
      * Begin watching for video changes.
@@ -47,10 +56,22 @@
       onVideo = callback;
       onRefresh = refresh;
       document.addEventListener("yt-navigate-finish", check, true);
-      document.addEventListener("loadedmetadata", check, true);
+      document.addEventListener("loadedmetadata", onMetadata, true);
       window.addEventListener("popstate", check, true);
       setInterval(check, 1000); // safety net — source of truth is the URL
+      const video = NS.videoTarget.current();
+      if (video?.readyState > 0) loadedIds.set(video, parseVideoId());
       check(); // initial page
+    },
+    /**
+     * True while the player still holds the previous video. An in-page
+     * navigation changes the URL before the player loads the new one.
+     * @param {HTMLVideoElement} video
+     * @returns {boolean}
+     */
+    isMediaPending(video) {
+      const loadedId = loadedIds.get(video);
+      return !!loadedId && loadedId !== currentId;
     },
     currentVideoId() {
       return currentId;

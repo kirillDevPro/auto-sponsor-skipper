@@ -90,7 +90,7 @@ ns.timelineMarkers = {
 };
 let current = id, navigate;
 const ready = new Promise((resolve) => {
-  ns.navigation = { start(fn) { navigate = fn; resolve(); }, currentVideoId: () => current };
+  ns.navigation = { start(fn) { navigate = fn; resolve(); }, currentVideoId: () => current, isMediaPending: () => false };
 });
 load("content");
 await ready;

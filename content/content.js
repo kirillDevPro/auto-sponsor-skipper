@@ -20,7 +20,8 @@
   const MAX_RETRIES = 3;
   // The owner link renders after the player, and an in-page navigation shows the
   // previous video's owner until then. A non-empty whitelist waits this long
-  // after navigation before a pending owner fails open.
+  // after navigation before a pending owner fails open. The same limit applies
+  // while the player still holds the previous video.
   const OWNER_WAIT_MS = 5000;
   const OWNER_RECHECK_MS = 250;
 
@@ -72,8 +73,8 @@
       NS.channel.isWhitelisted(watch.whitelist, watch.videoId));
     clearTimeout(ownerTimer);
     // Only the first binding waits; a bound player keeps its enforcement and Undo.
-    if (video && !watch.video && !whitelisted && watch.whitelist.length && NS.channel.isPending(watch.videoId) &&
-        Date.now() - watch.startedAt < OWNER_WAIT_MS) {
+    if (video && !watch.video && Date.now() - watch.startedAt < OWNER_WAIT_MS && (NS.navigation.isMediaPending(video) ||
+        (!whitelisted && watch.whitelist.length && NS.channel.isPending(watch.videoId)))) {
       video = null;
       ownerTimer = setTimeout(() => bindPlayer(), OWNER_RECHECK_MS);
     }

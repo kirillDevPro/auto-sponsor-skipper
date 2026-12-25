@@ -13,7 +13,7 @@ const script = (name) => readFileSync(new URL("../content/" + name + ".js", impo
 const valid = "Ab_-3456789";
 
 // Use the real classic navigation loop and the module-tree URL parser.
-const env = { __SBSKIP__: {} };
+const env = { __SBSKIP__: { videoTarget: { current: () => null } } };
 const location = { pathname: "/watch", search: "" };
 let check;
 const events = { addEventListener() {} };
