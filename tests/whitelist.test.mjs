@@ -45,11 +45,13 @@ for (const bad of ["alice@example.com", "@foo bar", "foo @test", "https://notyou
 
 // Compare the user input path against the real DOM reader, including legacy
 // percent-encoded entries which must work without rewriting the user's list.
-let href = "", metaId = null, metaChannel = null, ownerVideo = null;
+let href = "", metaId = null, metaChannel = null, ownerVideo = null, author = null;
 const document = {
   querySelector(sel) {
     if (sel.includes('itemprop="videoId"')) return metaId ? { content: metaId } : null;
     if (sel.includes('itemprop="channelId"')) return metaChannel ? { content: metaChannel } : null;
+    if (sel.includes('itemprop="identifier"')) return author && { content: author.videoId };
+    if (sel.includes('itemprop="author"')) return author && { href: author.href };
     if (sel === "a.ytd-channel-name") return { href: "https://www.youtube.com/@recommendation" };
     const holder = ownerVideo === null ? null : { getAttribute: () => ownerVideo };
     return href ? { href, closest: () => holder } : null;
@@ -88,6 +90,17 @@ ownerVideo = "id";
 eq(channel.isPending?.("id"), false, "an owner shown for this video is current");
 ownerVideo = "old";
 eq(channel.isPending?.("id"), true, "an owner shown for the previous video is pending");
+
+// The server names the owner in the page microdata, which can be seconds ahead
+// of the owner link on a slow page. It describes only the video it identifies.
+href = "";
+metaId = metaChannel = ownerVideo = null;
+author = { videoId: "loaded", href: "http://www.youtube.com/@Owner" };
+eq(channel.isWhitelisted(["@owner"], "loaded"), true, "microdata names a whitelisted owner before the link renders");
+eq(channel.isWhitelisted(["@other"], "loaded"), false, "microdata does not match another channel");
+eq(channel.isPending("loaded"), true, "microdata alone does not end the wait for the owner link");
+eq(channel.isWhitelisted(["@owner"], "next"), false, "microdata of the loaded video is ignored after navigation");
+eq(channel.isWhitelisted(["@owner"]), false, "microdata needs a known video");
 
 console.log(fails ? "FAILED" : "OK");
 process.exit(fails ? 1 : 0);
