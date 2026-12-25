@@ -4,6 +4,7 @@ All notable changes to Auto Sponsor Skipper are documented here. This project fo
 
 ## 1.7.3
 - Moving to another video no longer makes the old one jump ahead, and the new video's sponsor segment is skipped even on a slow connection.
+- A whitelisted channel's opening sponsor segment is no longer skipped when the page is slow to show the channel name.
 
 ## 1.7.2
 - A whitelisted channel's opening sponsor segment is no longer skipped when you click through to its video from another channel's video.

@@ -58,6 +58,17 @@
     return null;
   }
 
+  /**
+   * Read the owner from the page's microdata. The server sends it with the
+   * page, so it can be seconds ahead of the owner link. It is never updated by
+   * an in-page navigation and describes only the video it identifies.
+   */
+  function author(videoId) {
+    if (!videoId || document.querySelector('meta[itemprop="identifier"]')?.content !== videoId) return null;
+    const url = document.querySelector('[itemprop="author"] link[itemprop="url"]')?.href;
+    return url ? channelFromUrl(url) : null;
+  }
+
   NS.channel = {
     current() {
       return owner()?.id ?? null;
@@ -78,8 +89,8 @@
     },
 
     /**
-     * Match owner links and a stable channel ID if the page metadata is
-     * known to belong to the current watch navigation.
+     * Match the owner link, or the page metadata if it is known to belong to
+     * the current watch navigation.
      * @param {string[]} list
      * @param {string} videoId
      * @returns {boolean}
@@ -91,7 +102,7 @@
         index = { keys: new Set(keys), hasIds: keys.some((key) => key.startsWith("channel/")) };
         indexes.set(list, index);
       }
-      if (index.keys.has(NS.channel.current())) return true;
+      if (index.keys.has(NS.channel.current()) || index.keys.has(author(videoId))) return true;
       if (!index.hasIds || !videoId || document.querySelector('meta[itemprop="videoId"]')?.content !== videoId) return false;
       const ownerId = document.querySelector('meta[itemprop="channelId"]')?.content;
       return !!ownerId && index.keys.has("channel/" + ownerId);
