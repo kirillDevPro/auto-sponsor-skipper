@@ -191,5 +191,37 @@ const raw = [{ start: 10, end: 74, category: "sponsor" }];
   ok(video.currentTime === 99.95 && recorded.length === 2, "end sponsor leaves room for natural end");
 }
 
+// 9. Undo lets the whole segment play. SponsorBlock often lists the same span
+// under two categories, or a shorter segment inside a longer one. The skip jumped
+// over those as well, so none of them may cut the replay short.
+{
+  const eng = makeEngine();
+  const { NS, video, fire, recorded, unrecorded } = eng;
+  NS.skipEngine.apply(video, [...raw, { start: 10.2, end: 74.1, category: "sponsor" },
+    { start: 30, end: 40, category: "sponsor" }, { start: 73, end: 90, category: "sponsor" }]);
+  video.currentTime = 10;
+  fire();
+  ok(video.currentTime === 74, "outer segment is skipped");
+  eng.shown.onUndo();
+  for (const t of [10.3, 30, 39, 72]) {
+    video.currentTime = t;
+    fire();
+    ok(video.currentTime === t, "undone segment keeps playing at " + t);
+  }
+  ok(recorded.length === 1 && unrecorded.length === 1, "replay records no further skips");
+  video.currentTime = 73;
+  fire();
+  ok(video.currentTime === 90, "a segment that runs past the undone one is still skipped");
+  // An earlier segment that only touches the undone one was not part of this skip.
+  NS.skipEngine.clear();
+  NS.skipEngine.apply(video, [{ start: 0, end: 10.1, category: "sponsor" }, ...raw]);
+  video.currentTime = 11;
+  fire();
+  eng.shown.onUndo();
+  video.currentTime = 5;
+  fire();
+  ok(video.currentTime === 10.1, "an earlier overlapping segment is still skipped");
+}
+
 console.log(fails ? "FAILED" : "OK");
 process.exit(fails ? 1 : 0);
