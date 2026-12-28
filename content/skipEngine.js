@@ -90,6 +90,11 @@
           length: len,
           onUndo() {
             if (history !== recentlySkipped || video !== currentVideo || !video.isConnected || adPlaying()) return;
+            // This skip also jumped over the segments inside it, such as the
+            // same span under another category. They must not cut the replay short.
+            for (const s of activeSegments) {
+              if (s.start >= seg.start && s.end - EPS <= seg.end) history.add(s.start + "-" + s.end);
+            }
             video.currentTime = seg.start;
             undoStats();
           }
