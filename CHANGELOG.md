@@ -2,6 +2,10 @@
 
 All notable changes to Auto Sponsor Skipper are documented here. This project follows [semantic versioning](https://semver.org/).
 
+## 1.7.5
+- When you seek back into a skipped segment, it now plays through even if a segment of another category lies inside it.
+- A part of the video that is listed under two categories is now skipped in one jump and counted once. Undo takes all of it back.
+
 ## 1.7.4
 - Undo now lets the whole segment play. A segment of another category inside it no longer makes the video jump ahead again.
 
