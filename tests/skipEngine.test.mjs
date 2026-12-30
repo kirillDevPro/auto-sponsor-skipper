@@ -243,5 +243,29 @@ const raw = [{ start: 10, end: 74, category: "sponsor" }];
   ok(video.currentTime === 90, "a segment that runs past the skipped one is still skipped");
 }
 
+// 11. Segments that start together are one skip, whichever is listed first.
+// Real layout (ytYGLzEkdsA): interaction 0-22.87, then sponsor 0-23.566.
+// Expected by hand: the viewer misses 23.566 s once, so the statistics gain one
+// skip of 23.566 s, and Undo takes all of it back.
+for (const layout of [[[0, 22.87], [0, 23.566]], [[0, 23.566], [0, 22.87]], [[0, 22.87], [0.1, 23.566]]]) {
+  const eng = makeEngine();
+  const { NS, video, fire, recorded, unrecorded } = eng;
+  const end = 23.566;
+  const start = layout.find((pair) => pair[1] === end)[0];
+  const name = JSON.stringify(layout);
+  NS.skipEngine.apply(video, layout.map(([from, to]) => ({ start: from, end: to, category: "sponsor" })));
+  fire();
+  fire();
+  ok(video.currentTime === end && eng.showCalls === 1, "one seek and one notice for " + name);
+  ok(recorded.length === 1 && recorded[0] === end - start, "one skip is counted for " + name);
+  eng.shown.onUndo();
+  for (const t of [video.currentTime, 0.3, 12, 22.9]) {
+    video.currentTime = t;
+    fire();
+    ok(video.currentTime === t, "undone span plays at " + t + " for " + name);
+  }
+  ok(recorded.length === unrecorded.length, "Undo leaves nothing counted for " + name);
+}
+
 console.log(fails ? "FAILED" : "OK");
 process.exit(fails ? 1 : 0);
