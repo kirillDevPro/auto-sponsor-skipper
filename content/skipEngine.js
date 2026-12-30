@@ -57,6 +57,22 @@
     if (video) video.addEventListener("timeupdate", onTimeUpdate);
   }
 
+  /** Identify a segment in the skip history. */
+  const keyOf = (seg) => seg.start + "-" + seg.end;
+
+  /**
+   * Remember a skip. It also jumped over the segments inside this one, such as
+   * the same span under another category. They must not cut a replay short.
+   * @param {object} seg - the skipped {start,end,category} segment.
+   * @returns {void}
+   * @sideEffects Extends the skip history.
+   */
+  function markSkipped(seg) {
+    for (const s of activeSegments) {
+      if (s.start >= seg.start && s.end - EPS <= seg.end) recentlySkipped.add(keyOf(s));
+    }
+  }
+
   /**
    * Seek past the first matching active segment for the timeupdate's video.
    * @param {Event} e - video timeupdate event.
@@ -70,8 +86,7 @@
 
     for (const seg of activeSegments) {
       if (!(t >= seg.start - EPS && t < seg.end - EPS)) continue;
-      const key = seg.start + "-" + seg.end;
-      if (recentlySkipped.has(key)) continue;
+      if (recentlySkipped.has(keyOf(seg))) continue;
       const dur = Number.isFinite(video.duration) ? video.duration : Infinity;
       const target = Math.min(seg.end, dur - 0.05);
       // Scanning the page for ad UI costs much more than checking timestamps.
@@ -79,7 +94,7 @@
 
       const len = seg.end - seg.start;
       video.currentTime = target;
-      recentlySkipped.add(key);
+      markSkipped(seg);
       const undoStats = NS.recordSkip(len);
       NS.log("skipped", seg.category, seg.start.toFixed(1), "->", seg.end.toFixed(1));
       if (NS.settings.get().showSkipNotice) {
@@ -90,11 +105,7 @@
           length: len,
           onUndo() {
             if (history !== recentlySkipped || video !== currentVideo || !video.isConnected || adPlaying()) return;
-            // This skip also jumped over the segments inside it, such as the
-            // same span under another category. They must not cut the replay short.
-            for (const s of activeSegments) {
-              if (s.start >= seg.start && s.end - EPS <= seg.end) history.add(s.start + "-" + s.end);
-            }
+            markSkipped(seg); // settings or data may have added segments since the skip
             video.currentTime = seg.start;
             undoStats();
           }

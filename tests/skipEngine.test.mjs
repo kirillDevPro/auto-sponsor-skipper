@@ -223,5 +223,25 @@ const raw = [{ start: 10, end: 74, category: "sponsor" }];
   ok(video.currentTime === 10.1, "an earlier overlapping segment is still skipped");
 }
 
+// 10. Seeking back into a skipped segment lets it play (case 5) even when the
+// same span is listed under two categories or a shorter segment lies inside it.
+{
+  const { NS, video, fire, recorded } = makeEngine();
+  NS.skipEngine.apply(video, [...raw, { start: 10, end: 73, category: "sponsor" },
+    { start: 30, end: 40, category: "sponsor" }, { start: 73.5, end: 90, category: "sponsor" }]);
+  video.currentTime = 10;
+  fire();
+  ok(video.currentTime === 74, "outer segment is skipped once");
+  for (const t of [20, 30, 39, 72]) {
+    video.currentTime = t;
+    fire();
+    ok(video.currentTime === t, "scrubbed-back segment keeps playing at " + t);
+  }
+  ok(recorded.length === 1, "replaying the segment records no further skips");
+  video.currentTime = 74;
+  fire();
+  ok(video.currentTime === 90, "a segment that runs past the skipped one is still skipped");
+}
+
 console.log(fails ? "FAILED" : "OK");
 process.exit(fails ? 1 : 0);
