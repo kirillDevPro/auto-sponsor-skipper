@@ -20,7 +20,7 @@
 
 ;(() => {
   const NS = self.__SBSKIP__;
-  const EPS = 0.15; // seconds of tolerance around a boundary
+  const { EPS, longestFrom } = NS.segmentFilter;
 
   let currentVideo = null;
   let activeSegments = [];
@@ -69,7 +69,7 @@
    */
   function markSkipped(seg) {
     for (const s of activeSegments) {
-      if (s.start >= seg.start && s.end - EPS <= seg.end) recentlySkipped.add(keyOf(s));
+      if (s.start >= seg.start - EPS && s.end - EPS <= seg.end) recentlySkipped.add(keyOf(s));
     }
   }
 
@@ -84,9 +84,10 @@
     if (!activeSegments.length || video !== currentVideo || !video.isConnected) return;
     const t = video.currentTime;
 
-    for (const seg of activeSegments) {
-      if (!(t >= seg.start - EPS && t < seg.end - EPS)) continue;
-      if (recentlySkipped.has(keyOf(seg))) continue;
+    for (const reached of activeSegments) {
+      if (!(t >= reached.start - EPS && t < reached.end - EPS)) continue;
+      if (recentlySkipped.has(keyOf(reached))) continue;
+      const seg = longestFrom(activeSegments.filter((s) => !recentlySkipped.has(keyOf(s))), reached);
       const dur = Number.isFinite(video.duration) ? video.duration : Infinity;
       const target = Math.min(seg.end, dur - 0.05);
       // Scanning the page for ad UI costs much more than checking timestamps.

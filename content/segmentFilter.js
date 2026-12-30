@@ -18,16 +18,33 @@
 
 ;(() => {
   const NS = self.__SBSKIP__;
+  const EPS = 0.15; // seconds of tolerance around a boundary
 
   NS.segmentFilter = {
+    EPS,
+
+    /**
+     * SponsorBlock often lists one span under two categories with slightly
+     * different ends. Seeking to the shorter end first would skip, count and
+     * announce the same span twice, and Undo would take back only one of them.
+     * The engine and the marker tooltip both ask here, so they name the same segment.
+     * @param {Array<{start:number,end:number}>} segments - candidates.
+     * @param {{start:number,end:number}} seg - the segment that was reached.
+     * @returns {object} the longest candidate that starts together with `seg`.
+     */
+    longestFrom(segments, seg) {
+      return segments.reduce((best, s) =>
+        Math.abs(s.start - seg.start) <= EPS && s.end > best.end ? s : best, seg);
+    },
+
     /**
      * Filter raw segments down to the ones that should be acted on.
      * @param {Array<{start:number,end:number,category:string}>} raw
      * @param {{enabled:boolean, categories:Object<string,boolean>, minSegmentLength?:number}} settings
      * @param {boolean} whitelisted - true if the current channel is whitelisted.
      * @returns {Array<{start:number,end:number,category:string}>} active segments,
-     *   in the SAME order as `raw` (the order the skip engine scans, so a
-     *   tooltip that picks "the first covering segment" matches the seek).
+     *   in the SAME order as `raw` (the order the skip engine and the
+     *   marker tooltip scan for the first covering segment).
      */
     filterActive(raw, settings, whitelisted) {
       if (whitelisted || !settings || !settings.enabled) return [];

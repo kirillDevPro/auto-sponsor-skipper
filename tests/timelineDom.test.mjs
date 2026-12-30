@@ -176,6 +176,14 @@ video.dispatchEvent(new Event("durationchange"));
 ok(![...observers].some((o) => o.targets.get(bar)?.attributeFilter),
    "a known video duration stops attribute observation");
 
+// Interaction 10-22 and sponsor 10-23 are skipped as one sponsor segment of 13 s.
+ns.i18n.catName = (category) => category;
+bar.getBoundingClientRect = () => ({ left: 0, width: 100 });
+ns.timelineMarkers.render(video, [{ start: 10, end: 22, category: "interaction" }, { start: 10, end: 23, category: "sponsor" }]);
+bar.move(15);
+run(frames);
+ok(tip()?.textContent === "sponsor \u00b7 0:13", "tooltip names the segment that drives the seek");
+
 const wrapper = new Element();
 player.appendChild(wrapper);
 wrapper.appendChild(bar);

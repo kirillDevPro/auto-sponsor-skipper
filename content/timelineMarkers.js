@@ -286,10 +286,10 @@
     const t = NS.timelineGeometry.percentToTime(pct, drawnDuration);
     let seg = null;
     if (t !== null) {
-      // First covering segment in skip-engine order, so the tooltip names the
-      // category that would actually drive the seek.
+      // Same choice as the skip engine, so the tooltip names the category
+      // that would actually drive the seek.
       for (const m of currentMarkers) {
-        if (t >= m.start && t <= m.end) { seg = m; break; }
+        if (t >= m.start && t <= m.end) { seg = NS.segmentFilter.longestFrom(currentMarkers, m); break; }
       }
     }
     if (!seg) { hideTip(); return; }
